@@ -183,6 +183,19 @@ def phase3_client(postgres_urls: tuple[str, str], federation_key_file: Path, mon
         yield client, raw_dsn
 
 
+@pytest.fixture
+def custom_licence_fk_target(phase3_client):
+    client, raw_dsn = phase3_client
+    requested = f"DANS-FK-Target-{uuid.uuid4().hex}"
+    response = client.post(
+        "/api/v1/licenses",
+        json=_payload(requested=requested, scope="local"),
+        headers={"Authorization": "Bearer curator-token"},
+    )
+    assert response.status_code == 201, response.text
+    return raw_dsn, response.json()["id"]
+
+
 def _payload(*, requested: str, version: str = "1.0", scope: str = "federated", aliases: list[str] | None = None) -> dict:
     return {
         "requestedLicenseId": requested,
@@ -1218,17 +1231,11 @@ def test_standard_federation_publication_still_enqueues_rdf_outbox_job(phase3_cl
 # ===========================================================================
 
 
-def test_db_constraint_processing_requires_lease_owner(postgres_urls):
+def test_db_constraint_processing_requires_lease_owner(custom_licence_fk_target):
     """The DB must reject a processing row without a lease_owner."""
-    _, raw_dsn = postgres_urls
+    raw_dsn, licence_id = custom_licence_fk_target
     with psycopg.connect(raw_dsn) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT id FROM custom_licences LIMIT 1")
-            row = cur.fetchone()
-            if row is None:
-                pytest.skip("No custom licences present to use as FK target")
-            licence_id = row[0]
-        try:
+        with pytest.raises(psycopg.errors.CheckViolation) as exc_info:
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -1238,23 +1245,15 @@ def test_db_constraint_processing_requires_lease_owner(postgres_urls):
                     """,
                     (licence_id,),
                 )
-            conn.commit()
-            pytest.fail("Expected constraint violation for processing without lease_owner")
-        except psycopg.errors.CheckViolation:
-            conn.rollback()
+        conn.rollback()
+    assert exc_info.value.diag.constraint_name == "ck_custom_licence_federation_outbox_processing_requires_owner"
 
 
-def test_db_constraint_published_requires_linkage(postgres_urls):
+def test_db_constraint_published_requires_linkage(custom_licence_fk_target):
     """The DB must reject a published row without federation_record_id."""
-    _, raw_dsn = postgres_urls
+    raw_dsn, licence_id = custom_licence_fk_target
     with psycopg.connect(raw_dsn) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT id FROM custom_licences LIMIT 1")
-            row = cur.fetchone()
-            if row is None:
-                pytest.skip("No custom licences present to use as FK target")
-            licence_id = row[0]
-        try:
+        with pytest.raises(psycopg.errors.CheckViolation) as exc_info:
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -1264,23 +1263,15 @@ def test_db_constraint_published_requires_linkage(postgres_urls):
                     """,
                     (licence_id,),
                 )
-            conn.commit()
-            pytest.fail("Expected constraint violation for published without federation_record_id")
-        except psycopg.errors.CheckViolation:
-            conn.rollback()
+        conn.rollback()
+    assert exc_info.value.diag.constraint_name == "ck_custom_licence_federation_outbox_published_requires_linkage"
 
 
-def test_db_constraint_published_at_only_when_published(postgres_urls):
+def test_db_constraint_published_at_only_when_published(custom_licence_fk_target):
     """The DB must reject setting published_at on a pending row."""
-    _, raw_dsn = postgres_urls
+    raw_dsn, licence_id = custom_licence_fk_target
     with psycopg.connect(raw_dsn) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT id FROM custom_licences LIMIT 1")
-            row = cur.fetchone()
-            if row is None:
-                pytest.skip("No custom licences present to use as FK target")
-            licence_id = row[0]
-        try:
+        with pytest.raises(psycopg.errors.CheckViolation) as exc_info:
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -1290,23 +1281,15 @@ def test_db_constraint_published_at_only_when_published(postgres_urls):
                     """,
                     (licence_id,),
                 )
-            conn.commit()
-            pytest.fail("Expected constraint violation for published_at on pending status")
-        except psycopg.errors.CheckViolation:
-            conn.rollback()
+        conn.rollback()
+    assert exc_info.value.diag.constraint_name == "ck_custom_licence_federation_outbox_published_at_iff_published"
 
 
-def test_db_constraint_error_fields_co_consistent(postgres_urls):
+def test_db_constraint_error_fields_co_consistent(custom_licence_fk_target):
     """The DB must reject last_error_class without last_error_at."""
-    _, raw_dsn = postgres_urls
+    raw_dsn, licence_id = custom_licence_fk_target
     with psycopg.connect(raw_dsn) as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT id FROM custom_licences LIMIT 1")
-            row = cur.fetchone()
-            if row is None:
-                pytest.skip("No custom licences present to use as FK target")
-            licence_id = row[0]
-        try:
+        with pytest.raises(psycopg.errors.CheckViolation) as exc_info:
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -1316,10 +1299,8 @@ def test_db_constraint_error_fields_co_consistent(postgres_urls):
                     """,
                     (licence_id,),
                 )
-            conn.commit()
-            pytest.fail("Expected constraint violation for error_class without error_at")
-        except psycopg.errors.CheckViolation:
-            conn.rollback()
+        conn.rollback()
+    assert exc_info.value.diag.constraint_name == "ck_custom_licence_federation_outbox_error_fields_consistent"
 
 
 def test_published_outbox_linked_record_cannot_be_deleted(phase3_client):

@@ -8,7 +8,7 @@ This profile runs one LFS **0.3.5** production node with PostgreSQL, Alembic-man
 PostgreSQL healthy
       |
       v
-lfs-migrate runs Alembic upgrade head
+lfs-migrate runs Alembic upgrade head (initialize or upgrade schema)
       |
       +---- lfs-key-init prepares persistent key directory
       +---- lfs-storage-init prepares resource/log ownership
@@ -22,7 +22,10 @@ lfs-production-api ready
       +---- lfs-rdf-worker
 ```
 
-Schema ownership is Alembic-only. `docker/postgres-init/001-lfs-schema.sql` is not used.
+The production Compose profile does not mount or use an init SQL file. Schema setup is
+owned by Alembic: `lfs-migrate` runs `alembic upgrade head` after PostgreSQL is healthy,
+creating the schema on an empty database or upgrading an existing schema before the API
+or workers start.
 
 ## 1. Required database state
 
