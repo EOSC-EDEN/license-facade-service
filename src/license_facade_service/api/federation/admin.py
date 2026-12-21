@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 from typing import Any
@@ -12,20 +13,36 @@ from src.license_facade_service.config.federation import FederationSettings
 from src.license_facade_service.api.v1.licenses import get_auth_service
 from src.license_facade_service.federation.inbound import FederationInboundSyncService, FederationPeerService
 from src.license_facade_service.federation.inbound_models import (
+    PeerCircuitResetRequest,
     AdminPublishRequest,
     AdminStatusResponse,
     ImportedRecordListResponse,
+    PeerKeyApproveRequest,
+    PeerKeyInspectRequest,
+    PeerKeyInspectResponse,
+    PeerKeyInventoryItem,
+    PeerKeyInventoryResponse,
+    PeerKeyStatusMutationRequest,
+    PeerProbeResponse,
     PeerCreateRequest,
     PeerListResponse,
     PeerPatchRequest,
     PeerResponse,
+    PeerResumeRequest,
+    PeerSuspendRequest,
     SyncResultResponse,
 )
+from src.license_facade_service.federation.operational_queries import query_operational_status_extension
 from src.license_facade_service.federation.resolution import FederationResolutionService, ResolutionError
 from src.license_facade_service.federation.resolution_models import ConflictDecisionRequest, ConflictDecisionResponse, ConflictResponse
 from src.license_facade_service.federation.outbound import FederationError, FederationPublicationService
 from src.license_facade_service.federation.runtime import FederationRuntime
 from src.license_facade_service.services.auth import AuthService, AuthenticationError, AuthorizationError, Principal
+from src.license_facade_service.services.custom_licence_federation_publication import (
+    CustomLicenceFederationPublicationError,
+    CustomLicenceFederationPublicationService,
+)
+from src.license_facade_service.services.custom_licence_registration import CustomLicenceRegistrationService
 from src.license_facade_service.services.problem import ProblemDetails, problem_response
 
 router = APIRouter()
@@ -42,6 +59,19 @@ bearer_scheme = HTTPBearer(
 class PublishRecordResponse(BaseModel):
     canonicalId: str = Field(description="Canonical ID assigned to the newly published local authoritative record.")
     recordId: str = Field(description="Local PostgreSQL UUID of the published record.")
+
+
+class CustomLicenceFederationStatusResponse(BaseModel):
+    customLicenceId: str
+    scope: str
+    federationStatus: str
+    outboxStatus: str | None = None
+    attemptCount: int | None = None
+    nextAttemptAt: str | None = None
+    publishedAt: str | None = None
+    federationRecordId: str | None = None
+    federationEventId: str | None = None
+    lastErrorClass: str | None = None
 
 
 def _problem_response_doc(description: str, example: dict[str, Any]) -> dict[str, Any]:
@@ -91,6 +121,13 @@ def _services(request: Request) -> tuple[FederationPeerService, FederationInboun
     )
 
 
+def _custom_licence_publication_service(request: Request) -> CustomLicenceFederationPublicationService:
+    registration = getattr(request.app.state, "custom_licence_registration_service", None)
+    if not isinstance(registration, CustomLicenceRegistrationService):
+        raise FederationError("federation-unavailable", "Federation runtime is unavailable.")
+    return registration.publication_service
+
+
 def _resolution_service(request: Request) -> FederationResolutionService:
     runtime: FederationRuntime | None = getattr(request.app.state, "federation_runtime", None)
     state = getattr(request.app.state, "federation_state", None)
@@ -117,6 +154,8 @@ def _problem_from_error(request: Request, error: FederationError):
         "peer-key-mismatch": (400, "Peer Key Mismatch"),
         "peer-key-required": (400, "Peer Key Required"),
         "remote-unreachable": (503, "Remote Peer Unavailable"),
+        "remote-server-error": (503, "Remote Peer Unavailable"),
+        "remote-tls-error": (503, "Remote Peer Unavailable"),
         "remote-http-error": (502, "Remote Peer Error"),
         "remote-content-type": (502, "Remote Peer Error"),
         "remote-payload-too-large": (502, "Remote Peer Error"),
@@ -126,15 +165,50 @@ def _problem_from_error(request: Request, error: FederationError):
         "unknown-signing-key": (400, "Unknown Signing Key"),
         "revoked-signing-key": (400, "Revoked Signing Key"),
         "peer-key-missing": (409, "Peer Key Missing"),
+        "peer-key-fingerprint-invalid": (400, "Invalid Peer Key Fingerprint"),
+        "peer-key-fingerprint-mismatch": (422, "Peer Key Fingerprint Mismatch"),
+        "peer-key-invalid-remote": (422, "Invalid Remote Peer Key"),
+        "peer-key-status-conflict": (409, "Peer Key Status Conflict"),
+        "peer-key-status-stale": (409, "Peer Key Status Conflict"),
+        "peer-key-last-active": (409, "Last Active Key Protection"),
+        "peer-key-approval-required": (409, "Peer Key Approval Required"),
+        "peer-state-stale": (409, "Peer State Conflict"),
+        "key-collision": (409, "Peer Key Collision"),
         "authority-mismatch": (400, "Authority Mismatch"),
         "digest-mismatch": (400, "Digest Mismatch"),
         "already-running": (409, "Synchronization Already Running"),
+        "sync-lease-stale": (409, "Synchronization Lease Stale"),
+        "peer-suspended": (409, "Peer Suspended"),
+        "peer-archived": (409, "Peer Archived"),
+        "circuit-open": (409, "Circuit Open"),
+        "circuit-open-admin-reset": (409, "Circuit Open"),
+        "invalid-suspension": (400, "Invalid Suspension"),
+        "circuit-state-stale": (409, "Circuit State Conflict"),
+        "circuit-reset-race": (409, "Circuit Reset Conflict"),
         "sync-internal-error": (500, "Synchronization Failed"),
+        "custom-licence-not-found": (404, "Custom Licence Not Found"),
+        "custom-licence-federation-not-configured": (409, "Custom Licence Federation Not Configured"),
+        "custom-licence-already-published": (409, "Custom Licence Already Published"),
+        "custom-licence-retry-illegal-state": (409, "Custom Licence Retry Not Allowed"),
+        "custom-licence-federation-unavailable": (503, "Federated Registration Unavailable"),
+        "custom-licence-federation-database-mismatch": (503, "Federated Registration Unavailable"),
     }
     status, title = mapping.get(error.code, (400, "Federation Administration Error"))
     return problem_response(
         status=status,
         title=title,
+        detail=error.detail,
+        type_uri=f"https://eosc-eden.eu/problems/{error.code}",
+        instance=str(request.url),
+    )
+
+
+def _problem_from_custom_licence_publication_error(
+    request: Request, error: CustomLicenceFederationPublicationError
+):
+    return problem_response(
+        status=error.status,
+        title="Custom Licence Federation Error",
         detail=error.detail,
         type_uri=f"https://eosc-eden.eu/problems/{error.code}",
         instance=str(request.url),
@@ -217,7 +291,7 @@ async def list_peers(
         404: _problem_response_doc("Federation is disabled for this deployment.", {"type": "https://eosc-eden.eu/problems/federation-disabled", "title": "Federation Disabled", "status": 404, "detail": "Federation is disabled."}),
         400: _problem_response_doc("Peer identity, pinned key, or remote response validation failed.", {"type": "https://eosc-eden.eu/problems/peer-node-mismatch", "title": "Peer Identity Mismatch", "status": 400, "detail": "Discovery nodeId does not match requested peerNodeId."}),
         409: _problem_response_doc("A peer with the same node identity already exists.", {"type": "https://eosc-eden.eu/problems/peer-exists", "title": "Peer Already Exists", "status": 409, "detail": "Trusted peer already exists."}),
-        502: _problem_response_doc("The remote peer responded with invalid or unexpected data.", {"type": "https://eosc-eden.eu/problems/remote-http-error", "title": "Remote Peer Error", "status": 502, "detail": "Remote endpoint returned HTTP 500."}),
+        502: _problem_response_doc("The remote peer responded with invalid or unexpected data.", {"type": "https://eosc-eden.eu/problems/remote-http-error", "title": "Remote Peer Error", "status": 502, "detail": "Remote endpoint returned a server error."}),
         503: _problem_response_doc("The remote peer could not be reached under the current security policy.", {"type": "https://eosc-eden.eu/problems/remote-unreachable", "title": "Remote Peer Unavailable", "status": 503, "detail": "Remote endpoint is unreachable."}),
     },
 )
@@ -371,7 +445,8 @@ async def sync_peer(
     try:
         _admin_guard(request)
         _, sync_service, _ = _services(request)
-        result = sync_service.sync_peer(
+        result = await asyncio.to_thread(
+            sync_service.sync_peer,
             peer_id=peer_id,
             trigger_type="manual",
             max_seconds=sync_service.settings.admin_sync_timeout_seconds,
@@ -385,6 +460,275 @@ async def sync_peer(
                 instance=str(request.url),
             )
         return result
+    except FederationError as error:
+        return _problem_from_error(request, error)
+
+
+@router.post(
+    "/api/v1/admin/federation/peers/{peer_id}/suspend",
+    response_model=PeerResponse,
+    tags=["Federation administration"],
+    summary="Suspend inbound synchronization for one peer",
+    description=(
+        "Suspends synchronization for one trusted peer without archiving trust configuration.\n\n"
+        "Bearer authentication is required and the caller must have the admin role."
+    ),
+    operation_id="suspendFederationPeer",
+)
+async def suspend_peer(
+    request: Request,
+    payload: PeerSuspendRequest = Body(description="Suspension parameters."),
+    peer_id: uuid.UUID = Path(..., description="Local UUID of the trusted peer configuration."),
+    _token: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+):
+    try:
+        _admin_guard(request)
+        peer_service, _, _ = _services(request)
+        return await asyncio.to_thread(
+            peer_service.suspend_peer,
+            peer_id=peer_id,
+            reason=payload.reason,
+            suspended_until=payload.suspendedUntil,
+            actor="admin",
+        )
+    except FederationError as error:
+        return _problem_from_error(request, error)
+
+
+@router.post(
+    "/api/v1/admin/federation/peers/{peer_id}/resume",
+    response_model=PeerResponse,
+    tags=["Federation administration"],
+    summary="Resume inbound synchronization for one peer",
+    description=(
+        "Clears administrative suspension for one trusted peer.\n\n"
+        "Bearer authentication is required and the caller must have the admin role."
+    ),
+    operation_id="resumeFederationPeer",
+)
+async def resume_peer(
+    request: Request,
+    payload: PeerResumeRequest = Body(default=PeerResumeRequest(), description="Optional resume reason."),
+    peer_id: uuid.UUID = Path(..., description="Local UUID of the trusted peer configuration."),
+    _token: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+):
+    try:
+        _admin_guard(request)
+        peer_service, _, _ = _services(request)
+        return await asyncio.to_thread(
+            peer_service.resume_peer,
+            peer_id=peer_id,
+            reason=payload.reason,
+            actor="admin",
+        )
+    except FederationError as error:
+        return _problem_from_error(request, error)
+
+
+@router.post(
+    "/api/v1/admin/federation/peers/{peer_id}/circuit/reset",
+    response_model=PeerResponse,
+    tags=["Federation administration"],
+    summary="Reset one peer circuit breaker state",
+    description=(
+        "Resets one peer circuit to closed without changing trust state or cursor.\n\n"
+        "Bearer authentication is required and the caller must have the admin role."
+    ),
+    operation_id="resetFederationPeerCircuit",
+)
+async def reset_peer_circuit(
+    request: Request,
+    payload: PeerCircuitResetRequest = Body(description="Circuit reset parameters."),
+    peer_id: uuid.UUID = Path(..., description="Local UUID of the trusted peer configuration."),
+    _token: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+):
+    try:
+        _admin_guard(request)
+        peer_service, _, _ = _services(request)
+        return await asyncio.to_thread(
+            peer_service.reset_peer_circuit,
+            peer_id=peer_id,
+            reason=payload.reason,
+            expected_state=payload.expectedState,
+            actor="admin",
+        )
+    except FederationError as error:
+        return _problem_from_error(request, error)
+
+
+@router.post(
+    "/api/v1/admin/federation/peers/{peer_id}/probe",
+    response_model=PeerProbeResponse,
+    tags=["Federation administration"],
+    summary="Run read-only peer discovery/JWKS probe",
+    description=(
+        "Runs a lease-fenced read-only connectivity and identity probe.\n\n"
+        "Bearer authentication is required and the caller must have the admin role."
+    ),
+    operation_id="probeFederationPeer",
+)
+async def probe_peer(
+    request: Request,
+    peer_id: uuid.UUID = Path(..., description="Local UUID of the trusted peer configuration."),
+    _token: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+):
+    try:
+        _admin_guard(request)
+        peer_service, _, _ = _services(request)
+        result = await asyncio.to_thread(peer_service.probe_peer, peer_id=peer_id, actor="admin")
+        return PeerProbeResponse(**result)
+    except FederationError as error:
+        return _problem_from_error(request, error)
+
+
+@router.get(
+    "/api/v1/admin/federation/peers/{peer_id}/keys",
+    response_model=PeerKeyInventoryResponse,
+    tags=["Federation administration"],
+    summary="List trusted verification keys for one peer",
+    description=(
+        "Returns stored trusted public verification-key metadata for one peer.\n\n"
+        "Bearer authentication is required and the caller must have the admin role."
+    ),
+    operation_id="listFederationPeerKeys",
+)
+async def list_peer_keys(
+    request: Request,
+    peer_id: uuid.UUID = Path(..., description="Local UUID of the trusted peer configuration."),
+    _token: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+):
+    try:
+        _admin_guard(request)
+        peer_service, _, _ = _services(request)
+        return await asyncio.to_thread(peer_service.list_peer_keys, peer_id=peer_id)
+    except FederationError as error:
+        return _problem_from_error(request, error)
+
+
+@router.post(
+    "/api/v1/admin/federation/peers/{peer_id}/keys/inspect",
+    response_model=PeerKeyInspectResponse,
+    tags=["Federation administration"],
+    summary="Inspect remote peer verification-key changes",
+    description=(
+        "Performs a read-only remote discovery/JWKS inspection and returns deterministic key-diff categories.\n\n"
+        "Bearer authentication is required and the caller must have the admin role."
+    ),
+    operation_id="inspectFederationPeerKeys",
+)
+async def inspect_peer_keys(
+    request: Request,
+    payload: PeerKeyInspectRequest = Body(default=PeerKeyInspectRequest(), description="Optional inspection reason."),
+    peer_id: uuid.UUID = Path(..., description="Local UUID of the trusted peer configuration."),
+    _token: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+):
+    try:
+        _admin_guard(request)
+        peer_service, _, _ = _services(request)
+        return await asyncio.to_thread(
+            peer_service.inspect_peer_keys,
+            peer_id=peer_id,
+            reason=payload.reason,
+            actor="admin",
+        )
+    except FederationError as error:
+        return _problem_from_error(request, error)
+
+
+@router.post(
+    "/api/v1/admin/federation/peers/{peer_id}/keys/approve",
+    response_model=PeerKeyInventoryItem,
+    tags=["Federation administration"],
+    summary="Approve one remote verification key for a peer",
+    description=(
+        "Approves one remote peer verification key after exact fingerprint confirmation.\n\n"
+        "Bearer authentication is required and the caller must have the admin role."
+    ),
+    operation_id="approveFederationPeerKey",
+)
+async def approve_peer_key(
+    request: Request,
+    payload: PeerKeyApproveRequest = Body(description="Explicit peer-key approval request."),
+    peer_id: uuid.UUID = Path(..., description="Local UUID of the trusted peer configuration."),
+    _token: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+):
+    try:
+        _admin_guard(request)
+        peer_service, _, _ = _services(request)
+        return await asyncio.to_thread(
+            peer_service.approve_peer_key,
+            peer_id=peer_id,
+            kid=payload.kid,
+            expected_fingerprint=payload.expectedFingerprint,
+            reason=payload.reason,
+            actor="admin",
+        )
+    except FederationError as error:
+        return _problem_from_error(request, error)
+
+
+@router.post(
+    "/api/v1/admin/federation/peers/{peer_id}/keys/{kid}/retire",
+    response_model=PeerKeyInventoryItem,
+    tags=["Federation administration"],
+    summary="Retire one trusted peer verification key",
+    description=(
+        "Transitions one peer verification key from active to retired while preserving history.\n\n"
+        "Bearer authentication is required and the caller must have the admin role."
+    ),
+    operation_id="retireFederationPeerKey",
+)
+async def retire_peer_key(
+    request: Request,
+    payload: PeerKeyStatusMutationRequest = Body(description="Peer-key retirement request."),
+    peer_id: uuid.UUID = Path(..., description="Local UUID of the trusted peer configuration."),
+    kid: str = Path(..., description="Peer verification key identifier."),
+    _token: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+):
+    try:
+        _admin_guard(request)
+        peer_service, _, _ = _services(request)
+        return await asyncio.to_thread(
+            peer_service.retire_peer_key,
+            peer_id=peer_id,
+            kid=kid,
+            reason=payload.reason,
+            expected_status=payload.expectedStatus,
+            actor="admin",
+        )
+    except FederationError as error:
+        return _problem_from_error(request, error)
+
+
+@router.post(
+    "/api/v1/admin/federation/peers/{peer_id}/keys/{kid}/revoke",
+    response_model=PeerKeyInventoryItem,
+    tags=["Federation administration"],
+    summary="Revoke one trusted peer verification key",
+    description=(
+        "Transitions one peer verification key to revoked state while preserving evidence and trust history.\n\n"
+        "Bearer authentication is required and the caller must have the admin role."
+    ),
+    operation_id="revokeFederationPeerKey",
+)
+async def revoke_peer_key(
+    request: Request,
+    payload: PeerKeyStatusMutationRequest = Body(description="Peer-key revocation request."),
+    peer_id: uuid.UUID = Path(..., description="Local UUID of the trusted peer configuration."),
+    kid: str = Path(..., description="Peer verification key identifier."),
+    _token: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+):
+    try:
+        _admin_guard(request)
+        peer_service, _, _ = _services(request)
+        return await asyncio.to_thread(
+            peer_service.revoke_peer_key,
+            peer_id=peer_id,
+            kid=kid,
+            reason=payload.reason,
+            expected_status=payload.expectedStatus,
+            actor="admin",
+        )
     except FederationError as error:
         return _problem_from_error(request, error)
 
@@ -407,7 +751,101 @@ async def federation_status(request: Request, _token: HTTPAuthorizationCredentia
     try:
         _admin_guard(request)
         _, sync_service, _ = _services(request)
-        return sync_service.status()
+        base = sync_service.status()
+        runtime = request.app.state.federation_runtime
+        ext = await asyncio.to_thread(query_operational_status_extension, runtime.db, runtime.settings)
+        return AdminStatusResponse(**{**base.model_dump(), **ext})
+    except FederationError as error:
+        return _problem_from_error(request, error)
+
+
+@router.get(
+    "/api/v1/admin/licenses/{record_id}/federation",
+    response_model=CustomLicenceFederationStatusResponse,
+    tags=["Federation administration"],
+    summary="Inspect custom licence federation publication status",
+    description=(
+        "Returns federated publication status for one custom licence.\n\n"
+        "Bearer authentication is required and the caller must have the admin role. "
+        "This endpoint is read-only and does not trigger publication."
+    ),
+    operation_id="get_custom_licence_federation_status",
+    response_description="Current custom licence publication status and outbox state.",
+    responses={
+        401: _problem_response_doc("Missing or invalid bearer token.", {"type": "https://eosc-eden.eu/problems/unauthorized", "title": "Unauthorized", "status": 401, "detail": "Missing or invalid bearer token."}),
+        403: _problem_response_doc("Authenticated principal lacks admin permission.", {"type": "https://eosc-eden.eu/problems/forbidden", "title": "Forbidden", "status": 403, "detail": "Administrator role is required."}),
+        404: _problem_response_doc("The requested custom licence does not exist.", {"type": "https://eosc-eden.eu/problems/custom-licence-not-found", "title": "Custom Licence Not Found", "status": 404, "detail": "Custom licence was not found."}),
+    },
+)
+def get_custom_licence_federation_status(
+    request: Request,
+    record_id: uuid.UUID = Path(..., description="Custom licence UUID.", examples=["33333333-3333-4333-8333-333333333333"]),
+    _token: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+):
+    try:
+        _admin_guard(request)
+        service = _custom_licence_publication_service(request)
+        status = service.status_for_custom_licence(custom_licence_id=record_id)
+        return CustomLicenceFederationStatusResponse(
+            customLicenceId=str(status.custom_licence_id),
+            scope=status.scope,
+            federationStatus=status.federation_status,
+            outboxStatus=status.outbox_status,
+            attemptCount=status.attempt_count,
+            nextAttemptAt=status.next_attempt_at.isoformat() if status.next_attempt_at else None,
+            publishedAt=status.published_at.isoformat() if status.published_at else None,
+            federationRecordId=str(status.federation_record_id) if status.federation_record_id else None,
+            federationEventId=str(status.federation_event_id) if status.federation_event_id else None,
+            lastErrorClass=status.last_error_class,
+        )
+    except CustomLicenceFederationPublicationError as error:
+        return _problem_from_custom_licence_publication_error(request, error)
+    except FederationError as error:
+        return _problem_from_error(request, error)
+
+
+@router.post(
+    "/api/v1/admin/licenses/{record_id}/federation/retry",
+    response_model=CustomLicenceFederationStatusResponse,
+    tags=["Federation administration"],
+    summary="Requeue custom licence federation publication",
+    description=(
+        "Requeues a failed federated publication for one custom licence.\n\n"
+        "Bearer authentication is required and the caller must have the admin role. "
+        "No publication is performed in this HTTP request."
+    ),
+    operation_id="retry_custom_licence_federation_publication",
+    response_description="Updated custom licence publication status after requeue.",
+    responses={
+        401: _problem_response_doc("Missing or invalid bearer token.", {"type": "https://eosc-eden.eu/problems/unauthorized", "title": "Unauthorized", "status": 401, "detail": "Missing or invalid bearer token."}),
+        403: _problem_response_doc("Authenticated principal lacks admin permission.", {"type": "https://eosc-eden.eu/problems/forbidden", "title": "Forbidden", "status": 403, "detail": "Administrator role is required."}),
+        404: _problem_response_doc("The requested custom licence does not exist.", {"type": "https://eosc-eden.eu/problems/custom-licence-not-found", "title": "Custom Licence Not Found", "status": 404, "detail": "Custom licence was not found."}),
+        409: _problem_response_doc("The requested publication state transition is not allowed.", {"type": "https://eosc-eden.eu/problems/custom-licence-retry-illegal-state", "title": "Custom Licence Retry Not Allowed", "status": 409, "detail": "Custom licence publication is not in a retryable state."}),
+    },
+)
+def retry_custom_licence_federation_publication(
+    request: Request,
+    record_id: uuid.UUID = Path(..., description="Custom licence UUID.", examples=["33333333-3333-4333-8333-333333333333"]),
+    _token: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+):
+    try:
+        principal = _admin_guard(request)
+        service = _custom_licence_publication_service(request)
+        status = service.requeue_custom_licence(custom_licence_id=record_id, actor_role=principal.role)
+        return CustomLicenceFederationStatusResponse(
+            customLicenceId=str(status.custom_licence_id),
+            scope=status.scope,
+            federationStatus=status.federation_status,
+            outboxStatus=status.outbox_status,
+            attemptCount=status.attempt_count,
+            nextAttemptAt=status.next_attempt_at.isoformat() if status.next_attempt_at else None,
+            publishedAt=status.published_at.isoformat() if status.published_at else None,
+            federationRecordId=str(status.federation_record_id) if status.federation_record_id else None,
+            federationEventId=str(status.federation_event_id) if status.federation_event_id else None,
+            lastErrorClass=status.last_error_class,
+        )
+    except CustomLicenceFederationPublicationError as error:
+        return _problem_from_custom_licence_publication_error(request, error)
     except FederationError as error:
         return _problem_from_error(request, error)
 

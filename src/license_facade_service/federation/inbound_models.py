@@ -132,6 +132,21 @@ class PeerResponse(StrictModel):
     expectedKeyKid: str | None = Field(default=None, description="Pinned signing key identifier expected from the peer.")
     expectedKeyFingerprint: str | None = Field(default=None, description="Pinned signing key fingerprint expected from the peer.")
     archivedAt: datetime | None = Field(default=None, description="Timestamp at which the peer was archived, when applicable.")
+    # Phase 5 — circuit breaker (all optional for backward compatibility)
+    circuitState: str | None = Field(default=None, description="Current circuit breaker state.")
+    circuitRequiresAdminReset: bool | None = Field(default=None, description="Whether the circuit requires admin intervention to reset.")
+    circuitFailureCount: int | None = Field(default=None, description="Number of consecutive circuit failures.")
+    circuitOpenedAt: datetime | None = Field(default=None, description="Timestamp at which the circuit was opened.")
+    circuitNextAttemptAt: datetime | None = Field(default=None, description="Timestamp of the next permitted half-open probe attempt.")
+    circuitLastFailureReason: str | None = Field(default=None, description="Machine-readable reason for the last circuit failure.")
+    # Phase 5 — administrative suspension
+    suspendedUntil: datetime | None = Field(default=None, description="Timestamp until which the peer is administratively suspended.")
+    suspensionReason: str | None = Field(default=None, description="Human-readable reason for the administrative suspension.")
+    # Phase 5 — peer key management
+    lastKeyRefreshAt: datetime | None = Field(default=None, description="Timestamp of the most recent peer key refresh.")
+    # Phase 5 — latest health (from most recent health snapshot)
+    latestHealthStatus: str | None = Field(default=None, description="Health status from the most recent health probe snapshot.")
+    latestCompatibilityStatus: str | None = Field(default=None, description="Compatibility status from the most recent health probe snapshot.")
 
 
 class PeerListResponse(StrictModel):
@@ -157,7 +172,7 @@ class SyncResultResponse(StrictModel):
         },
     )
 
-    status: Literal["complete", "partial", "failed", "already-running"] = Field(
+    status: Literal["complete", "partial", "failed", "already-running", "skipped"] = Field(
         description="Overall synchronization outcome. `partial` means some data committed before a later failure. `already-running` indicates a conflicting lock.",
     )
     pagesProcessed: int = Field(description="Number of change-feed pages processed during the operation.")
@@ -180,6 +195,16 @@ class AdminStatusResponse(StrictModel):
     inboundEventsRejected: int = Field(description="Count of inbound events rejected during validation.")
     workerIntervalSeconds: int = Field(description="Configured background synchronization polling interval.")
     maxSyncSeconds: int = Field(description="Configured upper bound for one synchronization run.")
+    # Phase 5 operational extension (all optional)
+    protocolVersion: str | None = Field(default=None, description="Advertised local federation protocol version.")
+    signingKeySummary: dict | None = Field(default=None, description="Signing key counts by lifecycle status.")
+    peerSummary: dict | None = Field(default=None, description="Peer counts by circuit state, trust status.")
+    syncSummary: dict | None = Field(default=None, description="Sync attempt totals and recency.")
+    conflictsByStatus: dict[str, int] | None = Field(default=None, description="Resolution conflict counts by status.")
+    rdfOutboxByStatus: dict[str, int] | None = Field(default=None, description="RDF outbox job counts by status.")
+    workerHeartbeatSummary: list[dict] | None = Field(default=None, description="Per worker type heartbeat freshness summary.")
+    healthSnapshotSummary: dict | None = Field(default=None, description="Health snapshot counts by health/compat status.")
+    operationalState: str | None = Field(default=None, description="Derived operational state: healthy, degraded, or unknown.")
 
 
 class ImportedRecordResponse(StrictModel):
@@ -217,3 +242,99 @@ class AdminPublishRequest(StrictModel):
     localId: str = Field(description="Authority-local identifier to publish as a local authoritative federation record.")
     version: str = Field(description="Authority-local version string to publish.")
     payload: dict[str, Any] = Field(description="Authoritative business payload to wrap and sign for outbound federation.")
+
+
+class PeerSuspendRequest(StrictModel):
+    reason: str = Field(min_length=1, max_length=1024, description="Required operator reason for suspension.")
+    suspendedUntil: datetime | None = Field(
+        default=None,
+        description="Optional timezone-aware suspension end timestamp. Omit for indefinite suspension.",
+    )
+
+
+class PeerResumeRequest(StrictModel):
+    reason: str | None = Field(default=None, max_length=1024, description="Optional operator reason for resuming synchronization.")
+
+
+class PeerCircuitResetRequest(StrictModel):
+    reason: str = Field(min_length=1, max_length=1024, description="Required operator reason for resetting peer circuit state.")
+    expectedState: Literal["closed", "open", "half_open"] | None = Field(
+        default=None,
+        description="Optional expected current circuit state for optimistic concurrency.",
+    )
+
+
+class PeerProbeResponse(StrictModel):
+    peerId: UUID = Field(description="Local trusted peer UUID.")
+    peerNodeId: str = Field(description="Pinned immutable peer node UUID.")
+    reachableDiscovery: bool = Field(description="Whether discovery endpoint was reachable and valid.")
+    reachableJwks: bool = Field(description="Whether JWKS endpoint was reachable and valid.")
+    roundTripMs: int = Field(ge=0, description="Approximate end-to-end probe round-trip time in milliseconds.")
+    healthStatus: str = Field(description="Bounded health status.")
+    errorCode: str | None = Field(default=None, description="Bounded machine-readable error code, if probe failed.")
+    circuitState: Literal["closed", "open", "half_open"] = Field(description="Circuit state after probe transition.")
+    sampledAt: datetime = Field(description="Probe sample timestamp.")
+
+
+class PeerKeyInventoryItem(StrictModel):
+    peerId: UUID = Field(description="Local trusted peer UUID.")
+    peerNodeId: str = Field(description="Pinned immutable peer node UUID.")
+    kid: str = Field(description="Peer public verification key identifier.")
+    algorithm: str = Field(description="Verification algorithm.")
+    keyType: str = Field(description="JWK key type.")
+    curve: str = Field(description="JWK curve.")
+    publicFingerprint: str = Field(description="Canonical public-key fingerprint (sha256:<hex>).")
+    status: Literal["active", "retired", "revoked"] = Field(description="Current key lifecycle status.")
+    validFrom: datetime | None = Field(default=None, description="Server-assigned key validity start timestamp.")
+    validUntil: datetime | None = Field(default=None, description="Server-assigned key validity end timestamp.")
+    firstSeenAt: datetime = Field(description="Server timestamp when key was first observed/approved.")
+    lastSeenAt: datetime = Field(description="Server timestamp when key was last observed.")
+    createdAt: datetime = Field(description="Row creation timestamp.")
+    updatedAt: datetime = Field(description="Last row update timestamp.")
+
+
+class PeerKeyInventoryResponse(StrictModel):
+    peerId: UUID = Field(description="Local trusted peer UUID.")
+    peerNodeId: str = Field(description="Pinned immutable peer node UUID.")
+    items: list[PeerKeyInventoryItem] = Field(default_factory=list, description="Stored verification keys for this peer.")
+
+
+class PeerKeyInspectRequest(StrictModel):
+    reason: str | None = Field(default=None, max_length=1024, description="Optional bounded operator reason.")
+
+
+class PeerKeyDiffItem(StrictModel):
+    kid: str | None = Field(default=None, description="Public key identifier when available.")
+    publicFingerprint: str | None = Field(default=None, description="Public-key fingerprint (sha256:<hex>) when available.")
+    storedStatus: Literal["active", "retired", "revoked"] | None = Field(default=None, description="Stored status when entry exists locally.")
+    reasonCode: str = Field(description="Bounded machine-readable category reason.")
+
+
+class PeerKeyInspectResponse(StrictModel):
+    peerId: UUID = Field(description="Local trusted peer UUID.")
+    peerNodeId: str = Field(description="Pinned immutable peer node UUID.")
+    known: list[PeerKeyDiffItem] = Field(default_factory=list, description="Keys where kid+fingerprint already match stored values.")
+    new: list[PeerKeyDiffItem] = Field(default_factory=list, description="Newly observed keys absent from local trusted key set.")
+    removed: list[PeerKeyDiffItem] = Field(default_factory=list, description="Locally stored keys absent from remote JWKS.")
+    changed: list[PeerKeyDiffItem] = Field(default_factory=list, description="Same kid observed with different fingerprint/public material.")
+    invalid: list[PeerKeyDiffItem] = Field(default_factory=list, description="Malformed/unsupported/duplicate/unusable remote keys.")
+    expired: list[PeerKeyDiffItem] = Field(default_factory=list, description="Stored keys whose validity boundary has elapsed.")
+
+
+class PeerKeyApproveRequest(StrictModel):
+    kid: str = Field(min_length=1, max_length=128, description="Remote key identifier to approve.")
+    expectedFingerprint: str = Field(
+        min_length=71,
+        max_length=71,
+        description="Expected fingerprint in sha256:<lowercase-hex> format.",
+        examples=["sha256:c76e746a0f2b78e0bf2ca8f1478b1f087834b23499f9f8e640b8d89cd5233d7a"],
+    )
+    reason: str = Field(min_length=1, max_length=1024, description="Required bounded operator reason.")
+
+
+class PeerKeyStatusMutationRequest(StrictModel):
+    reason: str = Field(min_length=1, max_length=1024, description="Required bounded operator reason.")
+    expectedStatus: Literal["active", "retired", "revoked"] | None = Field(
+        default=None,
+        description="Optional expected current key status for optimistic concurrency.",
+    )
