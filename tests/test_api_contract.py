@@ -176,6 +176,8 @@ def test_openapi_custom_licence_registration_contract(app_client):
     assert operation["operationId"] == "register_custom_licence"
     assert operation["tags"] == ["Licences"]
     assert operation["security"] == [{"HTTPBearer": []}]
+    assert "201" in operation["responses"]
+    assert "200" not in operation["responses"]
     assert "application/problem+json" in operation["responses"]["422"]["content"]
     assert "application/problem+json" in operation["responses"]["503"]["content"]
     examples = openapi["components"]["schemas"]["RegisterCustomLicenceRequest"]["examples"]

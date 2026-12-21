@@ -593,6 +593,7 @@ async def refresh_cache(
 
 @router.post(
     "/licenses",
+    status_code=201,
     response_model=RegisterCustomLicenceResponse,
     tags=["Licences"],
     summary="Register an authoritative custom licence",
