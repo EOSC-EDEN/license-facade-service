@@ -1,6 +1,6 @@
 # API Specification Note
 
-This note aligns the implementation with `LICENCE FACADE SERVICE - Rights & Ethics.docx.pdf`.
+This note describes conformance decisions in implementation version 0.3.5 at commit `7e84ab0f26511c99a09a460c12bb4083cf00888c`, not a guarantee about a deployed build. The draft specification can differ from the implementation.
 
 ## Normative ambiguity
 
@@ -8,12 +8,13 @@ The introductory prose suggests HTML as the default landing page, but **normativ
 This implementation follows the normative table:
 
 - no `Accept` header → `application/json`
-- no `Accept` header → `application/json`
 - `Accept: */*` → `application/json`
 - `Accept: text/html` → HTML
 - unsupported media types → `406 application/problem+json`
 
 `/api/v1/licences/{id}` is the specification alias; `/api/v1/licenses/{id}` is the documented implementation path.
+
+The baseline's local custom-licence branch currently returns registration JSON even for generic HTML or RDF format requests. The negotiation summary and matrix below describe the general SPDX-backed path, not that custom-licence behavior.
 
 ## Conformance matrix
 
@@ -23,8 +24,8 @@ This implementation follows the normative table:
 | `/licences/{id}/html` | Optional | `text/html` | 404/problem if unavailable | none |
 | `/licences/{id}/json-ld` | Optional | `application/ld+json` | 404/problem if unavailable | none |
 | `/licences/{id}/original` | Mandatory | redirect to curated `https://...` | 404/problem and conformance failure if missing | SPDX `reference` is **not** treated as original |
-| `/licences/{id}/machine` | Mandatory | `application/ld+json`, `text/turtle`, or `application/rdf+xml` depending on curated rep | 404/problem and conformance failure if missing | SPDX metadata alone does **not** satisfy machine |
-| `/licences/{id}/legal` | Optional | curated source-defined representation | 404/problem if unavailable | no invented legal code |
+| `/licences/{id}/machine` | Mandatory | curated `application/json`, `application/ld+json`, `text/turtle`, or `application/rdf+xml`; content or `307` redirect | 404/problem and conformance failure if missing | SPDX metadata alone does **not** satisfy machine |
+| `/licences/{id}/legal` | Optional | curated content or `307` redirect | 404/problem if unavailable | no invented legal code |
 | `/licences/{id}/encoding` | Optional | redirect to curated encoding URL | 404/problem if unavailable | no invented encoding URL |
 
 ## Table 4 response fields
@@ -50,7 +51,11 @@ Detailed JSON metadata includes:
 - `conformance`
 - `_links`
 
-Missing mandatory fields are not fabricated; the record is marked non-conformant instead.
+Missing mandatory fields are not fabricated; the record is marked non-conformant instead. `referenceNumber` comes from the SPDX detail or inventory data and can be null; it is not the generated LFS UUID.
+
+## Registration and OpenREL
+
+Custom registration distinguishes `local`, `federated`, and `spdx-submission`; the last only records readiness for later review and does not submit to SPDX. The OpenREL vocabulary gateway and the separate configured policy evaluation/review/apply workflow are implemented in this baseline. See the [REST API reference](reference/rest-api.md) for their boundaries.
 
 ## Table 6 mappings
 

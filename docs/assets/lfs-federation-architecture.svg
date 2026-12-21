@@ -1,0 +1,166 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
+  <title id="title">How two Licence Facade Service nodes work together</title>
+  <desc id="desc">Illustrative federation architecture: Node A publishes authoritative records through a signed feed, and Node B fetches, verifies and stores non-authoritative imports with provenance.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7fbff"/>
+      <stop offset="1" stop-color="#eef4ff"/>
+    </linearGradient>
+    <linearGradient id="nodeA" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8f4ff"/>
+      <stop offset="1" stop-color="#d7eaff"/>
+    </linearGradient>
+    <linearGradient id="nodeB" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e9fbf3"/>
+      <stop offset="1" stop-color="#d8f5e8"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#183153" flood-opacity="0.14"/>
+    </filter>
+    <marker id="arrowBlue" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M0,0 L12,6 L0,12 Z" fill="#2878c8"/>
+    </marker>
+    <marker id="arrowGreen" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M0,0 L12,6 L0,12 Z" fill="#17865c"/>
+    </marker>
+    <style>
+      .title { font: 700 42px Inter, Arial, sans-serif; fill: #14243a; }
+      .subtitle { font: 400 21px Inter, Arial, sans-serif; fill: #50647d; }
+      .node-title { font: 700 28px Inter, Arial, sans-serif; fill: #14243a; }
+      .node-subtitle { font: 600 17px Inter, Arial, sans-serif; fill: #4f647c; }
+      .box-title { font: 700 19px Inter, Arial, sans-serif; fill: #183153; }
+      .box-text { font: 400 16px Inter, Arial, sans-serif; fill: #42566e; }
+      .flow-title { font: 700 18px Inter, Arial, sans-serif; fill: #1b538d; }
+      .flow-text { font: 500 15px Inter, Arial, sans-serif; fill: #496179; }
+      .badge { font: 700 14px Inter, Arial, sans-serif; letter-spacing: 0.5px; }
+      .step { font: 700 17px Inter, Arial, sans-serif; fill: white; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1000" fill="url(#background)"/>
+
+  <text x="800" y="65" text-anchor="middle" class="title">How two LFS nodes work together</text>
+  <text x="800" y="101" text-anchor="middle" class="subtitle">Illustrative discovery, verification and synchronization</text>
+
+  <!-- User / client -->
+  <g filter="url(#shadow)">
+    <rect x="650" y="130" width="300" height="92" rx="46" fill="#ffffff" stroke="#d7e2ef" stroke-width="2"/>
+  </g>
+  <circle cx="707" cy="176" r="25" fill="#6c5ce7"/>
+  <circle cx="707" cy="168" r="8" fill="#ffffff"/>
+  <path d="M691 192c3-12 29-12 32 0" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+  <text x="746" y="168" class="box-title">User / Postman / App</text>
+  <text x="746" y="194" class="box-text">Registers or resolves licences</text>
+
+  <!-- User arrows -->
+  <path d="M690 218 C610 255 510 260 430 297" fill="none" stroke="#2878c8" stroke-width="4" marker-end="url(#arrowBlue)"/>
+  <text x="500" y="252" text-anchor="middle" class="flow-title">Publish</text>
+  <path d="M910 218 C990 255 1090 260 1170 297" fill="none" stroke="#17865c" stroke-width="4" marker-end="url(#arrowGreen)"/>
+  <text x="1100" y="252" text-anchor="middle" class="flow-title">Search / resolve</text>
+
+  <!-- Node A -->
+  <g filter="url(#shadow)">
+    <rect x="90" y="285" width="590" height="545" rx="30" fill="url(#nodeA)" stroke="#76afe5" stroke-width="3"/>
+  </g>
+  <circle cx="145" cy="341" r="28" fill="#2878c8"/>
+  <text x="145" y="348" text-anchor="middle" class="step">A</text>
+  <text x="190" y="335" class="node-title">LFS Node A</text>
+  <text x="190" y="361" class="node-subtitle">Original licence authority</text>
+  <rect x="505" y="318" width="135" height="34" rx="17" fill="#2878c8"/>
+  <text x="572" y="340" text-anchor="middle" class="badge" fill="#ffffff">AUTHORITATIVE</text>
+
+  <rect x="130" y="400" width="510" height="100" rx="18" fill="#ffffff" stroke="#b8d6f1" stroke-width="2"/>
+  <circle cx="177" cy="450" r="27" fill="#e1f0ff"/>
+  <path d="M163 451h28M177 437v28" stroke="#2878c8" stroke-width="5" stroke-linecap="round"/>
+  <text x="220" y="440" class="box-title">LFS API container</text>
+  <text x="220" y="468" class="box-text">Registers or publishes a local licence</text>
+
+  <rect x="130" y="525" width="240" height="120" rx="18" fill="#ffffff" stroke="#b8d6f1" stroke-width="2"/>
+  <ellipse cx="177" cy="562" rx="27" ry="11" fill="#ddecfb" stroke="#2878c8" stroke-width="3"/>
+  <path d="M150 562v43c0 7 12 12 27 12s27-5 27-12v-43" fill="#ddecfb" stroke="#2878c8" stroke-width="3"/>
+  <path d="M150 583c0 7 12 12 27 12s27-5 27-12" fill="none" stroke="#2878c8" stroke-width="3"/>
+  <text x="222" y="568" class="box-title">PostgreSQL A</text>
+  <text x="222" y="595" class="box-text">Own records</text>
+  <text x="222" y="619" class="box-text">Signed events</text>
+
+  <rect x="400" y="525" width="240" height="120" rx="18" fill="#ffffff" stroke="#b8d6f1" stroke-width="2"/>
+  <circle cx="447" cy="577" r="27" fill="#fff2d8"/>
+  <path d="M440 581l17-17M452 565l10 10M439 582l-8 8" fill="none" stroke="#d28a00" stroke-width="5" stroke-linecap="round"/>
+  <text x="489" y="568" class="box-title">Signing key A</text>
+  <text x="489" y="595" class="box-text">Signs records</text>
+  <text x="489" y="619" class="box-text">JWKS public key</text>
+
+  <rect x="130" y="675" width="510" height="105" rx="18" fill="#f7fbff" stroke="#9dc5e9" stroke-width="2" stroke-dasharray="7 6"/>
+  <text x="385" y="710" text-anchor="middle" class="box-title">Federation endpoints</text>
+  <text x="385" y="738" text-anchor="middle" class="box-text">Discovery • JWKS • Catalog • Changes • Records</text>
+  <text x="385" y="763" text-anchor="middle" class="box-text">Only Node A's authoritative data is exported</text>
+
+  <!-- Node B -->
+  <g filter="url(#shadow)">
+    <rect x="920" y="285" width="590" height="545" rx="30" fill="url(#nodeB)" stroke="#70c9a5" stroke-width="3"/>
+  </g>
+  <circle cx="975" cy="341" r="28" fill="#17865c"/>
+  <text x="975" y="348" text-anchor="middle" class="step">B</text>
+  <text x="1020" y="335" class="node-title">LFS Node B</text>
+  <text x="1020" y="361" class="node-subtitle">Trusted federation consumer</text>
+  <rect x="1333" y="318" width="137" height="34" rx="17" fill="#17865c"/>
+  <text x="1401" y="340" text-anchor="middle" class="badge" fill="#ffffff">FEDERATED</text>
+
+  <rect x="960" y="400" width="510" height="100" rx="18" fill="#ffffff" stroke="#afe0cb" stroke-width="2"/>
+  <circle cx="1007" cy="450" r="27" fill="#e2f8ee"/>
+  <path d="M993 450l9 9 20-22" fill="none" stroke="#17865c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="1050" y="440" class="box-title">LFS API container</text>
+  <text x="1050" y="468" class="box-text">Resolves local and imported licences</text>
+
+  <rect x="960" y="525" width="240" height="120" rx="18" fill="#ffffff" stroke="#afe0cb" stroke-width="2"/>
+  <ellipse cx="1007" cy="562" rx="27" ry="11" fill="#dcf4e9" stroke="#17865c" stroke-width="3"/>
+  <path d="M980 562v43c0 7 12 12 27 12s27-5 27-12v-43" fill="#dcf4e9" stroke="#17865c" stroke-width="3"/>
+  <path d="M980 583c0 7 12 12 27 12s27-5 27-12" fill="none" stroke="#17865c" stroke-width="3"/>
+  <text x="1052" y="568" class="box-title">PostgreSQL B</text>
+  <text x="1052" y="595" class="box-text">Imported copy</text>
+  <text x="1052" y="619" class="box-text">Provenance</text>
+
+  <rect x="1230" y="525" width="240" height="120" rx="18" fill="#ffffff" stroke="#afe0cb" stroke-width="2"/>
+  <circle cx="1277" cy="577" r="27" fill="#e2f8ee"/>
+  <path d="M1263 579h28M1277 565v28" stroke="#17865c" stroke-width="4" stroke-linecap="round"/>
+  <text x="1320" y="568" class="box-title">Sync worker</text>
+  <text x="1320" y="595" class="box-text">Fetches changes</text>
+  <text x="1320" y="619" class="box-text">Verifies imports</text>
+
+  <rect x="960" y="675" width="510" height="105" rx="18" fill="#f6fffa" stroke="#95d5ba" stroke-width="2" stroke-dasharray="7 6"/>
+  <text x="1215" y="710" text-anchor="middle" class="box-title">Safe local resolution</text>
+  <text x="1215" y="738" text-anchor="middle" class="box-text">Imported record stays non-authoritative</text>
+  <text x="1215" y="763" text-anchor="middle" class="box-text">Never re-exported as Node B's own record</text>
+
+  <!-- Federation bridge -->
+  <path d="M672 445 C760 385 840 385 928 445" fill="none" stroke="#2878c8" stroke-width="7" marker-end="url(#arrowBlue)"/>
+  <rect x="707" y="348" width="186" height="70" rx="18" fill="#ffffff" stroke="#b5cae1" stroke-width="2" filter="url(#shadow)"/>
+  <text x="800" y="376" text-anchor="middle" class="flow-title">Signed feed</text>
+  <text x="800" y="401" text-anchor="middle" class="flow-text">HTTPS in production</text>
+
+  <g>
+    <circle cx="728" cy="475" r="18" fill="#2878c8"/>
+    <text x="728" y="481" text-anchor="middle" class="step">1</text>
+    <text x="760" y="481" class="flow-text">Discover peer + JWKS</text>
+    <circle cx="728" cy="518" r="18" fill="#2878c8"/>
+    <text x="728" y="524" text-anchor="middle" class="step">2</text>
+    <text x="760" y="524" class="flow-text">Fetch signed changes</text>
+    <circle cx="728" cy="561" r="18" fill="#17865c"/>
+    <text x="728" y="567" text-anchor="middle" class="step">3</text>
+    <text x="760" y="567" class="flow-text">Verify key + digest</text>
+    <circle cx="728" cy="604" r="18" fill="#17865c"/>
+    <text x="728" y="610" text-anchor="middle" class="step">4</text>
+    <text x="760" y="610" class="flow-text">Save provenance</text>
+  </g>
+
+  <!-- Bottom summary -->
+  <g filter="url(#shadow)">
+    <rect x="200" y="875" width="1200" height="86" rx="24" fill="#ffffff" stroke="#d6e0eb" stroke-width="2"/>
+  </g>
+  <circle cx="253" cy="918" r="25" fill="#ffb020"/>
+  <path d="M240 920h26M253 907v26" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+  <text x="296" y="910" class="box-title">Local resolution uses stored state</text>
+  <text x="296" y="937" class="box-text">Eligible verified imports can resolve without a live request to the source node.</text>
+  <rect x="1120" y="899" width="245" height="38" rx="19" fill="#eef7f3"/>
+  <text x="1242" y="923" text-anchor="middle" class="badge" fill="#17865c">POSTGRESQL: SOURCE OF TRUTH</text>
+</svg>

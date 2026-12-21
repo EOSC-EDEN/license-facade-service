@@ -2,11 +2,21 @@
 
 An LFS federation lets several organizations maintain licence records without pretending that one registry owns every custom licence or policy. This matters in research data stewardship because local agreements and community-specific licences may never enter SPDX, while their identity and provenance still need long-term management.
 
+The following is an illustrative topology, not a claim that the partner deployment is live or that synchronization in either direction has been demonstrated. **Demo endpoint to be configured** is a placeholder, not a URL.
+
+![Illustrative DANS Demo LFS and Partner Demo LFS nodes with optional synchronization workers, signed feeds and independently authoritative records; the partner endpoint is to be configured.](../assets/lfs-partner-dans-federation.svg)
+
+*Illustrative federation between DANS Demo LFS and Partner Demo LFS. Configured trusted nodes can fetch and verify signed licence changes, retain source provenance, and keep imports distinct from their own authoritative records.* [Open full-size SVG](../assets/lfs-partner-dans-federation.svg).
+
+Federation is disabled by default. Each node needs its own identity, signing configuration and PostgreSQL state; enrollment and synchronization are separate operator actions. In particular, `federated` custom registration queues publication, not an immediate push to the other node.
+
 ## Authority stays with the publishing node
 
 Each record names an authority node, local identifier, and version. A receiving node stores imported snapshots as non-authoritative and never republishes them in its own authoritative feed. This avoids a common provenance failure in replicated registries: a copy must not appear to be a new statement by the copier.
 
 Local authoritative records take precedence during resolution. Imported candidates participate only when no local authority wins. Ambiguous candidates become conflicts rather than arbitrary selections.
+
+Resolution can use an eligible stored import without a live request to its source, but this is not automatic failover: local authority, peer trust and conflicts affect the result. Availability and freshness reflect stored synchronization information, not a real-time guarantee that a peer is offline.
 
 ## Trust is explicit
 
@@ -34,9 +44,9 @@ If Fuseki is unavailable, resolution continues from PostgreSQL. RDF jobs retry w
 
 ## OpenREL boundary
 
-OpenREL provides a vocabulary and information model for machine-actionable permissions, prohibitions, duties, context, and policy evaluation. LFS focuses on identifying, registering, resolving, and exchanging licence or policy records and their representations.
+OpenREL provides a vocabulary and information model for machine-actionable permissions, prohibitions, duties and context. This implementation includes an optional read-only gateway to a configured external OpenREL provider and a distinct policy workflow that evaluates candidates, persists plans and allows administrator review, apply and rollback when configured. Applying a plan is limited to eligible local authoritative custom licences; a federated target can enqueue a new authoritative revision and RDF work. An unavailable provider fails closed, and provider availability does not authorize a change.
 
-The two can work together: an LFS record can point to a curated OpenREL encoding, and a repository can resolve that encoding before a separate evaluator applies it. LFS itself does not decide access, validate legal suitability, or perform policy enforcement. The public demo nodes currently expose additional OpenREL vocabulary APIs, but that code is outside this repository.
+This workflow does not decide access, establish legal suitability, or enforce policy on a repository. See [OpenREL in the API reference](../reference/rest-api.md#openrel).
 
 ## Preservation boundary
 

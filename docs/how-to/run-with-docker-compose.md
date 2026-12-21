@@ -1,6 +1,6 @@
 # Run with Docker Compose
 
-Use this guide to run the licence API and Fuseki locally. Run all commands from the repository root.
+Use this guide to run the licence API and Fuseki locally from the implementation checkout at the [documented baseline](../index.md#implementation-status). Run all commands from that repository root. The `app` profile is not a complete federation or custom-registration deployment.
 
 ## 1. Create local configuration
 
@@ -16,6 +16,8 @@ LFS_CURATOR_TOKEN=replace-with-another-long-random-value
 ```
 
 Keep `.env` out of version control. It is already ignored.
+
+Set `URL_BASE` to the public licence API base appropriate for your node; the example configuration otherwise generates DANS demo URIs. The Compose port mapping is fixed at `12104:12104` in this profile, so changing only `EXPOSE_PORT` does not change the host mapping.
 
 ## 2. Start the application profile
 
