@@ -35,6 +35,18 @@ The inline value takes precedence over the file. Prefer secret files or a secret
 
 Snapshot activation is atomic. If refresh fails, the last valid snapshot remains active.
 
+## Custom licence registration
+
+Registration requires a migrated PostgreSQL database even when federation is disabled. `CUSTOM_LICENCE_REGISTRATION_DATABASE_URL` selects it; when absent, registration returns `503`. Configure `CUSTOM_LICENCE_AUTHORITY_ID`, `CUSTOM_LICENCE_AUTHORITY_BASE_IRI`, `CUSTOM_LICENCE_CREATOR_ORGANIZATION_NAME`, and, as appropriate, `CUSTOM_LICENCE_CREATOR_ORGANIZATION_IRI`. Use stable authority values rather than the placeholders in `.env.example`.
+
+Federated registration additionally requires a ready federation runtime and the registration and federation database URLs to refer to the same database. Run the custom-licence federation publication worker to process pending jobs; accepting a registration does not synchronously publish it. Its `CUSTOM_LICENCE_FEDERATION_WORKER_INTERVAL_SECONDS`, `CUSTOM_LICENCE_FEDERATION_BATCH_SIZE`, lease and retry settings are shown in `.env.example`.
+
+## OpenREL
+
+The vocabulary gateway is disabled by default (`OPENREL_ENABLED=false`). `OPENREL_BASE_URL` must be the external provider's API root, not merely its origin. Timeouts, response size limits, allowed ports, hostnames and CIDRs are configured independently; see `.env.example`. HTTP and private-network exceptions are for controlled demos only.
+
+The policy workflow is separate: `OPENREL_POLICY_MODE` defaults to `disabled` and also supports `dry-run` and `active`. Configure its PostgreSQL URL (`OPENREL_POLICY_DATABASE_URL` or its `_FILE` variant), admin cursor secret, approved profile and version, effective date and provider settings as required by the chosen mode. Active evaluation and administrator-controlled review/application require valid configuration; dry-run does not apply changes. Provider reachability alone does not authorize mutation. See `OpenRelPolicySettings` in the implementation for validation and all settings.
+
 ## Fuseki
 
 | Variable | Default | Purpose |

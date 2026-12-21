@@ -15,25 +15,25 @@ LFS provides:
 - signed, explicitly trusted federation between independently operated nodes;
 - provenance and conflict-review endpoints for federated resolution.
 
-LFS does not decide whether a licence is legally appropriate for a dataset, replace legal advice, evaluate OpenREL policies, or preserve an archive's evidence on its behalf. The repository or archive remains responsible for recording the response it used and the decision made from it.
+LFS does not decide whether a licence is legally appropriate for a dataset, replace legal advice, enforce access policy, or preserve an archive's evidence on its behalf. Its optional OpenREL policy workflow evaluates configured candidates and supports administrator review and application; this is not a legal decision. The repository or archive remains responsible for recording the response and its decision.
 
 ## Implementation status
 
 !!! note "Specification and implementation"
-    The supplied LFS specification is still in draft. The source code in this repository is authoritative when the specification and implementation differ. See the [implementation specification note](specification.md) for the implemented conformance decisions.
+    This site's source-verified API reference describes implementation branch `feature/lfs-rights-ethics-compliance`, commit [`7e84ab0f26511c99a09a460c12bb4083cf00888c`](https://github.com/EOSC-EDEN/license-facade-service/tree/7e84ab0f26511c99a09a460c12bb4083cf00888c), application version **0.3.5**. The supplied specification is a draft and may differ from that code; see the [specification note](specification.md). A deployed instance may run a different build: consult its `/openapi.json` and configuration. Examples using the DANS demo are observations of that deployment, not proof of the baseline's deployed version.
 
 Federation is feature-gated and disabled by default. The public licence API continues to work without PostgreSQL, signing keys, or peer configuration.
 
 ## Public demonstration nodes
 
-Two federated demonstration instances are currently available:
+The following names describe the demonstration topology; connectivity and deployed versions are not guaranteed:
 
 | Node | Interactive API | Federation discovery |
 |---|---|---|
-| DANS Labs | [Swagger UI](https://lfs.labs.dansdemo.nl/docs) | [Discovery document](https://lfs.labs.dansdemo.nl/.well-known/lfs) |
-| RDA Demo | [Swagger UI](https://lfs.rda.dansdemo.nl/docs) | [Discovery document](https://lfs.rda.dansdemo.nl/.well-known/lfs) |
+| DANS Demo LFS | [Swagger UI](https://lfs.labs.dansdemo.nl/docs) | [Discovery document](https://lfs.labs.dansdemo.nl/.well-known/lfs) |
+| Partner Demo LFS | Demo endpoint to be configured | Demo endpoint to be configured |
 
-The deployed nodes may run a newer build than this checkout. They currently expose OpenREL vocabulary endpoints in addition to the LFS API. Those OpenREL routes are not implemented in this repository and therefore are not part of this site's REST API reference.
+The baseline implements both an optional read-only OpenREL vocabulary gateway and a separate administrator-controlled policy workflow. Both depend on configuration; the gateway depends on an external provider.
 
 ## Where to start
 

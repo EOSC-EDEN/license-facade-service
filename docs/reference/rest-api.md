@@ -1,10 +1,11 @@
 # REST API
 
-This reference describes the API implemented by the current source tree. The generated OpenAPI schema at `/openapi.json` and Swagger UI at `/docs` remain the exact machine-readable references for a running build.
+This reference describes implementation version 0.3.5 at commit [`7e84ab0f26511c99a09a460c12bb4083cf00888c`](https://github.com/EOSC-EDEN/license-facade-service/tree/7e84ab0f26511c99a09a460c12bb4083cf00888c) on `feature/lfs-rights-ethics-compliance`. The generated OpenAPI schema at `/openapi.json` and Swagger UI at `/docs` describe a running build, which may differ.
 
 ## Base paths and aliases
 
 - Canonical implementation path: `/api/v1/licenses`
+- British spelling `/api/v1/licences` is an alias, hidden from OpenAPI.
 - Federation and administration paths use `/api/v1/federation` and `/api/v1/admin/federation`
 
 
@@ -33,6 +34,7 @@ Administrator tokens have the `admin` role. Curator tokens have the `curator` ro
 | `GET` | `/api/v1/licenses` | Public | List the cached SPDX-compatible inventory with LFS URIs. |
 | `GET` | `/api/v1/licenses/taxonomy` | Public | Return a static overview of common licence families. |
 | `GET` | `/api/v1/licenses/cache/status` | Public | Report the active cache snapshot without exposing filesystem paths. |
+| `POST` | `/api/v1/licenses` | Curator or admin | Register a custom licence; see below. |
 | `POST` | `/api/v1/licenses/cache/update` | Curator or admin | Download and activate a newer SPDX snapshot when available. |
 | `POST` | `/api/v1/licenses/cache/refresh` | Curator or admin | Force the cache refresh operation. |
 | `POST` | `/api/v1/licenses/spdx3/minimal` | Curator or admin | Generate a minimal SPDX 3.0 JSON-LD document. |
@@ -40,7 +42,7 @@ Administrator tokens have the `admin` role. Curator tokens have the `curator` ro
 
 ## Licence lookup and representations
 
-`{id}` accepts an SPDX identifier, an LFS UUID, a full LFS URI, or a configured alias. SPDX identifiers are case-sensitive.
+`{id}` accepts an SPDX identifier, an LFS UUID, a full LFS URI, or a configured alias. SPDX identifiers are case-sensitive. For a locally registered custom licence, the baseline returns the registration JSON from the base and generic format routes even when a different format was requested; do not assume those responses are RDF or HTML. The curated representation routes below are separate.
 
 | Method | Path | Media type or behavior |
 |---|---|---|
@@ -50,10 +52,12 @@ Administrator tokens have the `admin` role. Curator tokens have the `curator` ro
 | `GET` | `/api/v1/licenses/{id}/json-ld` | `application/ld+json`. |
 | `GET` | `/api/v1/licenses/{id}/turtle` | `text/turtle`. |
 | `GET` | `/api/v1/licenses/{id}/rdfxml` | `application/rdf+xml`. |
-| `GET` | `/api/v1/licenses/{id}/original` | Redirect to a curated original source, or `404`. |
-| `GET` | `/api/v1/licenses/{id}/legal` | Curated legal content, or `404`. |
-| `GET` | `/api/v1/licenses/{id}/machine` | Curated rights expression, or `404`. |
-| `GET` | `/api/v1/licenses/{id}/encoding` | Redirect to a curated encoding reference, or `404`. |
+| `GET` | `/api/v1/licenses/{id}/original` | `307` to a curated HTTPS original source, or `404`. |
+| `GET` | `/api/v1/licenses/{id}/legal` | `200` curated content, `307` to its curated URL, or `404`. |
+| `GET` | `/api/v1/licenses/{id}/machine` | `200` curated rights expression, `307` to its curated URL, or `404`. |
+| `GET` | `/api/v1/licenses/{id}/encoding` | `307` to a curated encoding reference, or `404`. |
+
+Embedded legal content supports `text/plain`, `text/html`, and `text/markdown`. Machine content can be `application/json`, `application/ld+json`, `text/turtle`, or `application/rdf+xml` when its validation succeeds. These representation routes do not perform the canonical route's `Accept` negotiation.
 
 The canonical route supports these `Accept` values:
 
@@ -64,6 +68,30 @@ The canonical route supports these `Accept` values:
 - `application/rdf+xml`
 
 Unsupported media types return `406 application/problem+json`.
+
+## Custom licence registration
+
+`POST /api/v1/licenses` requires a curator or admin bearer token and configured PostgreSQL-backed registration. The JSON body requires non-blank `requestedLicenseId`, `version`, `name`, `licenseText`, and `scope`; `summary`, `description`, and `aliases` are optional. Unknown fields are rejected. IDs and versions must pass the custom identifier validator. A successful registration returns `201` with the generated identity, status fields and structurally validated SPDX 3.0.1 JSON-LD snapshot; it does not return a `Location` header. The baseline's generated OpenAPI incorrectly lists `200` rather than `201` for success. Conflicting identities or aliases return `409`, invalid input `422`, and unavailable configuration or database `503`.
+
+| `scope` | Initial behavior |
+|---|---|
+| `local` | Store the authoritative custom licence locally; federation is `not_published` and SPDX submission is `not_requested`. |
+| `federated` | Store locally and enqueue a durable publication job; federation starts `pending`. A worker publishes asynchronously, and trusted peers pull the signed feed. Valid federation configuration and the same PostgreSQL database for registration and federation are required. |
+| `spdx-submission` | Store locally, without federation publication, and mark `spdxSubmissionStatus` as `ready_for_review`. This does not contact SPDX or GitHub, create a pull request, or imply submission or acceptance. |
+
+Example request body for a configured local node (registration changes data):
+
+```json
+{
+  "requestedLicenseId": "Example-Custom-1.0",
+  "version": "1.0",
+  "name": "Example Custom Licence",
+  "licenseText": "Example terms.",
+  "scope": "local"
+}
+```
+
+Structural validation uses a vendored schema and is not OWL/SHACL semantic or legal validation.
 
 ## Resolution and provenance
 
@@ -76,7 +104,7 @@ Use the query endpoints for identifiers containing reserved URL characters. Loca
 
 ## Federation discovery and outbound feeds
 
-These endpoints return `404` when federation is disabled.
+These endpoints return `404` when federation is disabled; the JWKS endpoint also has its own enable flag.
 
 | Method | Path | Description |
 |---|---|---|
@@ -116,6 +144,8 @@ The `curator` and `admin` roles can review and decide conflicts.
 
 Decision history is append-only. Mutation requests include `expectedVersion`; stale writes return `409`.
 
-<!-- ## Live-instance difference
+## OpenREL
 
-The DANS Labs and RDA Demo deployments currently expose `/openrel/api/v0.4/*` routes. Those routes are not present in this checkout, so they are intentionally excluded from this code-derived reference. -->
+The public, read-only `/openrel/api/v0.4` gateway forwards bounded requests to a configured external provider. It offers collection and `/{id}` GET routes for `actions`, `constraints`, `leftoperands`, `actionclasses`, `assetclasses`, `constraintclasses`, `leftoperandclasses`, and `ruleclasses`; `GET /mappings` is a collection route. Disabled or unavailable providers are not evidence that the licence API is unavailable. See the running build's OpenAPI for query parameters and error responses.
+
+The separate administrator-only policy API has `POST /api/v1/admin/openrel/evaluations`, `GET /api/v1/admin/openrel/policy-states`, `GET /api/v1/admin/openrel/policy-states/{state_id}`, and `GET /api/v1/admin/openrel/policy-states/{state_id}/events`. Its `POST` actions on that state path are `/approve`, `/reject`, `/apply`, and `/rollback`. Policy modes, database, provider, approved profile and other settings must be configured; review and apply are not automatic. Apply/rollback target local authoritative custom licences, not SPDX or imported records. Consult `/openapi.json` for required request fields, concurrency controls and the complete operational federation API.

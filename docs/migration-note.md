@@ -1,5 +1,7 @@
 # Migration note
 
+This historical note describes changes in the implementation's earlier federation phases, not a complete change log for the [0.3.5 baseline](index.md#implementation-status). See the [REST API reference](reference/rest-api.md) for custom registration and OpenREL.
+
 ## Behavior changes
 
 1. `GET /api/v1/licenses/{id}` now defaults to JSON for no `Accept` or `*/*`.

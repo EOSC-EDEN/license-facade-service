@@ -11,27 +11,11 @@ LFS sits between licence registries, repositories, preservation systems, and peo
 | Preservation workflow | Normalize licence references during ingest and retain verifiable evidence in the information package. | Automated JSON, JSON-LD, or RDF requests. |
 | Federation node operator | Maintain a trustworthy local authority and exchange records with explicitly trusted peers. | Protected administration APIs, workers, PostgreSQL, and Fuseki outbox tooling. |
 
-```mermaid
-flowchart LR
-    publisher([Data publisher or researcher])
-    curator([Repository curator])
-    workflow([Preservation workflow])
-    operator([Federation node operator])
-
-    subgraph lfs [License Facade Service]
-        lookup([Identify and inspect a licence])
-        evidence([Retrieve preservation evidence])
-        review([Review provenance and conflicts])
-        federation([Exchange signed authoritative records])
-    end
-
-    publisher --- lookup
-    curator --- lookup
-    curator --- review
-    workflow --- lookup
-    workflow --- evidence
-    operator --- review
-    operator --- federation
+```text
+Publisher or researcher --> Identify and inspect a licence
+Repository curator      --> Identify a licence; review provenance and conflicts
+Preservation workflow   --> Identify a licence; retrieve evidence
+Federation operator     --> Review conflicts; exchange authoritative records
 ```
 
 ## Data publisher or researcher
@@ -41,7 +25,7 @@ flowchart LR
 - **Goal:** replace an ambiguous label such as “CC BY” with a resolvable identifier.
 - **Main flow:** the publisher searches or looks up a licence, checks its name and deprecation state, and records the returned LFS URI in dataset metadata.
 - **Alternative:** when no suitable record exists, the publisher asks the responsible curator or node operator to establish an authoritative record instead of inventing a local string.
-- **Outcome:** the dataset points to a stable identity that a later consumer can resolve.
+- **Outcome:** the dataset records an identity suitable for later resolution, subject to the node's continued operation and configuration.
 - **Related requirements:** LFS-REQ-1-01, LFS-REQ-2-01, LFS-REQ-4-01.
 
 ### P2. Inspect available licence forms
@@ -97,6 +81,6 @@ flowchart LR
 ### O2. Publish and maintain an authoritative record
 
 - **Goal:** make a locally governed licence record discoverable to trusted peers.
-- **Main flow:** the operator publishes a new local version, verifies that it appears in the catalog and signed change feed, and monitors the RDF outbox until its graph state succeeds.
+- **Main flow:** the operator publishes a new local version, verifies that it appears in the catalog and signed change feed, and, when RDF indexing is configured, monitors the RDF outbox until its graph state succeeds.
 - **Alternative:** Fuseki failure moves the RDF job through retry or dead-letter states while PostgreSQL remains available for resolution.
 - **Outcome:** the node exposes a signed, append-only publication history without re-exporting imported records as its own.

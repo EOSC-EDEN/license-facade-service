@@ -1,6 +1,6 @@
 # First licence lookup
 
-This tutorial uses the public DANS Labs instance to retrieve a licence, normalize a free-text licence reference, and inspect the preservation-relevant parts of the response. You need `curl` and Python 3.
+This tutorial uses the public DANS Demo LFS instance to retrieve a licence, normalize a free-text licence reference, and inspect the preservation-relevant parts of the response. You need `curl` and Python 3. This is a read-only deployed-build example; the instance's version, data and availability can differ from the source baseline.
 
 ## 1. Check the service
 
@@ -39,7 +39,7 @@ The MIT record on a given deployment may be non-conformant if the node lacks cur
 
 Metadata received by an archive often contains a human-readable value such as `CC BY 4.0`. Keep that source value unchanged, then use a controlled mapping maintained by your repository or metadata profile to produce a candidate SPDX identifier:
 
-Watch the complete terminal workflow, or [download the local asciicast recording](../assets/casts/normalize-cc-by-4.cast):
+Watch a previously recorded deployed-build example, or [download the local asciicast recording](../assets/casts/normalize-cc-by-4.cast). Its output is illustrative and may change:
 
 <div
   id="normalize-cc-by-4-cast"
@@ -65,7 +65,7 @@ curl -fsS \
 python3 -c "import json; d=json.load(open('normalized-license.json')); print('SPDX ID:', d['licenseId']); print('Official name:', d['name']); print('Canonical LFS URI:', d['uri']); print('Deprecated:', d['isDeprecatedLicenseId'])"
 ```
 
-The result is similar to:
+The recorded result was similar to the following; the URI depends on the node's configuration:
 
 ```console
 SPDX ID: CC-BY-4.0

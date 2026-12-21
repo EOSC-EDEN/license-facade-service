@@ -7,7 +7,7 @@ The detailed JSON response combines SPDX-compatible data with LFS extensions.
 | Field | Meaning |
 |---|---|
 | `uri` | LFS-generated URI for the licence. |
-| `referenceNumber` | SPDX reference UUID when available. |
+| `referenceNumber` | Upstream `referenceNumber` when present (string or integer); it may be `null`. It is not the LFS UUID in `uri`. |
 | `licenseId`, `licenseID`, `licenceID` | Compatible identifier spellings. |
 | `name` | Licence name. |
 | `detailsURL` | Local JSON details route. |
@@ -36,7 +36,7 @@ Responses from the canonical route include `Vary: Accept`, `Content-Location`, a
 
 ## Problem details
 
-Errors use `application/problem+json`, following the RFC 9457 problem-details structure:
+Application errors, including the registered request-validation handler, use `application/problem+json` following the RFC 9457 problem-details structure. Intermediaries and different deployed builds may return other error formats, so check the actual response content type.
 
 ```json
 {
@@ -55,7 +55,9 @@ Additional context can appear in fields such as `availableRepresentations`, `lic
 | Status | Meaning |
 |---|---|
 | `200` | Successful lookup or operation. |
+| `201` | Custom licence registered. |
 | `304` | Federation resource unchanged for `If-None-Match`. |
+| `307` | Redirect to a curated representation. |
 | `400` | Invalid identifier, request body, or peer data. |
 | `401` | Missing or invalid bearer token. |
 | `403` | Authenticated role lacks permission. |

@@ -2,6 +2,8 @@
 
 Use this guide when an ingest or preservation workflow must retain evidence of the licence metadata it relied on.
 
+The example base is the public DANS Demo LFS deployment, not necessarily the documented implementation build. Replace it with your configured node; its data and behavior may differ. The requests below are read-only.
+
 ## 1. Keep the original identifier
 
 Record the identifier supplied with the object exactly as received. Do not replace it before resolution. The original value may be needed to explain later normalization or conflict decisions.
@@ -39,7 +41,7 @@ curl -fsS --get \
   -o provenance.json
 ```
 
-The provenance response distinguishes local authority, imported candidates, source peers, and recorded decisions. Store it beside the resolved metadata when the endpoint returns it.
+The provenance response distinguishes local authority, imported candidates, source peers, and recorded decisions. Store it beside the resolved metadata when the endpoint returns it. For how source authority and imports differ, see [Federation and preservation](../explanation/federation-and-preservation.md#authority-stays-with-the-publishing-node).
 
 ## 4. Capture an interoperable representation
 

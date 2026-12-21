@@ -9,10 +9,6 @@ exclude_docs: |
   requirements.txt
   *.pdf
 
-not_in_nav: |
-  migration-note.md
-  specification.md
-
 plugins:
   - search
 
@@ -61,6 +57,8 @@ nav:
       - REST API: reference/rest-api.md
       - Configuration: reference/configuration.md
       - Responses and errors: reference/responses-and-errors.md
+      - Specification note: specification.md
+      - Migration note: migration-note.md
   - Explanation:
       - System architecture: explanation/architecture.md
       - Actors and use cases: explanation/use-cases.md
