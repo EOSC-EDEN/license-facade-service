@@ -50,15 +50,22 @@ nav:
   - Home: index.md
   - Tutorials:
       - First licence lookup: tutorials/first-licence-lookup.md
+      - OpenREL user guide: openrel-user-guide.md
   - How-to guides:
       - Run with Docker Compose: how-to/run-with-docker-compose.md
       - Preserve licence evidence: how-to/preserve-licence-evidence.md
+      - Register a custom licence: custom-licence-registration-guide.md
+      - Verify OpenREL operations: openrel-operator-verification.md
+      - Demonstrate federation key rotation: federation-two-node-rotation-demo.md
+      - Deploy with Docker Compose: production-docker-deployment.md
   - Reference:
       - REST API: reference/rest-api.md
       - Configuration: reference/configuration.md
       - Responses and errors: reference/responses-and-errors.md
       - Specification note: specification.md
       - Migration note: migration-note.md
+      - Rights & Ethics compliance: lfs-rights-ethics-compliance.md
+      - SPDX fork submission workflow (proposed): spdx-fork-submission-workflow.md
   - Explanation:
       - System architecture: explanation/architecture.md
       - Actors and use cases: explanation/use-cases.md

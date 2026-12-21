@@ -233,6 +233,7 @@ def fed_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, postgres_url: str):
     )
     key_path = tmp_path / "node-b-signing-key.pem"
     key_path.write_bytes(pem)
+    key_path.chmod(0o600)
 
     monkeypatch.setenv("BASE_DIR", str(REPO_ROOT))
     monkeypatch.setenv("URL_BASE", "https://example.test/api/v1/licenses")
@@ -250,6 +251,7 @@ def fed_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, postgres_url: str):
     monkeypatch.setenv("FEDERATION_ALLOW_HTTP_FOR_DEMO", "true")
     monkeypatch.setenv("FEDERATION_ALLOW_PRIVATE_NETWORK", "false")
     monkeypatch.setenv("FEDERATION_SYNC_ALLOWED_PORTS", "443,12104")
+    monkeypatch.setenv("FEDERATION_ADMIN_CURSOR_SECRET", "c" * 64)
     monkeypatch.setenv("LFS_ADMIN_TOKEN", "admin-token")
     monkeypatch.setenv("LFS_CURATOR_TOKEN", "curator-token")
 
@@ -538,8 +540,9 @@ def test_unknown_key_and_authority_mismatch_reject(fed_env):
             )
         ).scalar_one()
         key.key_status = "revoked"
-    result_revoked = sync.sync_peer(peer_id=peer.id, trigger_type="manual", max_seconds=10)
-    assert result_revoked.status == "failed"
+    with pytest.raises(FederationError) as exc:
+        sync.sync_peer(peer_id=peer.id, trigger_type="manual", max_seconds=10)
+    assert exc.value.code in {"circuit-open-admin-reset", "circuit-open"}
 
 
 def test_sync_finalizes_on_remote_schema_validation_error(fed_env):
@@ -1134,10 +1137,11 @@ def test_concurrent_sync_triggers_single_runner(fed_env):
     t = threading.Thread(target=run_first)
     t.start()
     time.sleep(0.2)
-    second = sync.sync_peer(peer_id=peer.id, trigger_type="manual", max_seconds=10)
+    with pytest.raises(FederationError) as exc:
+        sync.sync_peer(peer_id=peer.id, trigger_type="manual", max_seconds=10)
     t.join()
     assert "complete" in first_result
-    assert second.status == "already-running"
+    assert exc.value.code == "already-running"
 
 
 def test_tombstone_keeps_imported_history_and_provenance(fed_env):
