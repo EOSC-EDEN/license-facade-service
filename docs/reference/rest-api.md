@@ -40,6 +40,36 @@ Administrator tokens have the `admin` role. Curator tokens have the `curator` ro
 | `POST` | `/api/v1/licenses/spdx3/minimal` | Curator or admin | Generate a minimal SPDX 3.0 JSON-LD document. |
 | `POST` | `/api/v1/licenses/spdx3/complete/{license_id}` | Curator or admin | Generate a complete SPDX 3.0 JSON-LD document for one licence. |
 
+## Licence search
+
+`GET /api/v1/search/licenses` searches the active cached SPDX snapshot and, when configured, locally registered custom licences. It does not fetch SPDX or federation records. The required `q` parameter is at most 200 characters; it is Unicode-normalized, whitespace-collapsed, and case-insensitive. A blank query returns an empty `200` response. `limit` defaults to 20 (range 1–50), and `offset` defaults to 0 (range 0–10,000). Results rank exact identifiers, exact aliases, identifier prefixes, alias prefixes, name prefixes, identifier/alias substrings, then name substrings; ties are stable by identifier and source. SPDX and local custom records remain separate results.
+
+Custom results include `scope` and `lifecycleStatus`. Registered and deprecated local records are searchable; withdrawn and tombstoned records are not. If custom registration is not configured, `sources.localCustom` is `disabled`. An unavailable SPDX snapshot or configured custom database returns a sanitized `503 application/problem+json`. SPDX `href` values use `/api/v1/spdx/licenses/{id}/html` and return `text/html`; custom `href` values use the canonical `/api/v1/licenses/{id}` lookup and return the existing registration JSON response.
+
+Example: `GET /api/v1/search/licenses?q=creative+commons&limit=20`
+
+```json
+{
+  "query": "creative commons",
+  "limit": 20,
+  "offset": 0,
+  "total": 1,
+  "sources": {
+    "spdx": "available",
+    "localCustom": "disabled"
+  },
+  "results": [
+    {
+      "name": "Creative Commons Attribution 4.0 International",
+      "identifier": "CC-BY-4.0",
+      "source": "spdx",
+      "isDeprecated": false,
+      "href": "/api/v1/spdx/licenses/CC-BY-4.0/html"
+    }
+  ]
+}
+```
+
 ## Licence lookup and representations
 
 `{id}` accepts an SPDX identifier, an LFS UUID, a full LFS URI, or a configured alias. SPDX identifiers are case-sensitive. For a locally registered custom licence, the baseline returns the registration JSON from the base and generic format routes even when a different format was requested; do not assume those responses are RDF or HTML. The curated representation routes below are separate.
@@ -48,6 +78,7 @@ Administrator tokens have the `admin` role. Curator tokens have the `curator` ro
 |---|---|---|
 | `GET` | `/api/v1/licenses/{id}` | Negotiated; defaults to `application/json`. |
 | `GET` | `/api/v1/licenses/{id}/html` | `text/html` landing page. |
+| `GET` | `/api/v1/spdx/licenses/{id}/html` | `text/html` landing page for an exact SPDX ID in the active snapshot; bypasses custom records, aliases and federation. Returns `404` for an unknown ID or `503` if the snapshot or licence details are unavailable. |
 | `GET` | `/api/v1/licenses/{id}/json` | SPDX-compatible `application/json`. |
 | `GET` | `/api/v1/licenses/{id}/json-ld` | `application/ld+json`. |
 | `GET` | `/api/v1/licenses/{id}/turtle` | `text/turtle`. |

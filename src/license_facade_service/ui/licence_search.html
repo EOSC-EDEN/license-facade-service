@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Search licences - License Facade Service</title>
+  <style>
+    body { font-family: system-ui, sans-serif; line-height: 1.5; margin: 2rem auto; max-width: 52rem; padding: 0 1rem; }
+    label { display: block; font-weight: bold; }
+    input { box-sizing: border-box; font: inherit; max-width: 100%; padding: .4rem; width: 30rem; }
+    button { font: inherit; padding: .4rem .8rem; }
+    li { margin-bottom: 1.5rem; overflow-wrap: anywhere; }
+    li p { margin: .25rem 0; }
+    nav a { margin-right: 1rem; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Search licences</h1>
+    <p>Find a licence by name, identifier, or approved alias.</p>
+    <form id="search-form" action="/license-search" method="get" novalidate>
+      <label for="query">Licence name, identifier, or alias</label>
+      <input id="query" name="q" type="search" maxlength="200" aria-describedby="query-help">
+      <button type="submit">Search</button>
+      <p id="query-help">Enter up to 200 characters.</p>
+    </form>
+    <p id="status" role="status" aria-live="polite">Enter a search term to find licences.</p>
+    <p id="source-notice" hidden></p>
+    <ul id="results" aria-label="Licence search results"></ul>
+    <nav id="pagination" aria-label="Search result pages" hidden>
+      <a id="previous" hidden>Previous</a>
+      <a id="next" hidden>Next</a>
+    </nav>
+    <noscript>JavaScript is required to search licences on this page.</noscript>
+  </main>
+  <script>
+    (() => {
+      "use strict";
+      const form = document.getElementById("search-form");
+      const query = document.getElementById("query");
+      const status = document.getElementById("status");
+      const sourceNotice = document.getElementById("source-notice");
+      const results = document.getElementById("results");
+      const pagination = document.getElementById("pagination");
+      const previous = document.getElementById("previous");
+      const next = document.getElementById("next");
+      const maxOffset = 10000;
+      let controller;
+
+      function safeLookupHref(href) {
+        const lookupPath = /^\/api\/v1\/(?:licenses\/[^/?#]+(?:\/html)?|spdx\/licenses\/[^/?#]+\/html)$/;
+        if (typeof href !== "string" || !lookupPath.test(href)) return null;
+        try {
+          const url = new URL(href, window.location.origin);
+          const decoded = decodeURIComponent(url.pathname);
+          if (url.origin !== window.location.origin || !lookupPath.test(url.pathname) ||
+              /[\\\u0000-\u001f\u007f]/.test(decoded) || decoded.split("/").some(part => part === "." || part === "..")) {
+            return null;
+          }
+          return url.pathname;
+        } catch {
+          return null;
+        }
+      }
+
+      function addText(parent, tag, text) {
+        const element = document.createElement(tag);
+        element.textContent = text;
+        parent.appendChild(element);
+        return element;
+      }
+
+      function renderResult(item) {
+        const li = document.createElement("li");
+        addText(li, "h2", item.name);
+        addText(li, "p", `Identifier: ${item.identifier}`);
+        addText(li, "p", `Source: ${item.source === "spdx" ? "SPDX" : "Local custom"}`);
+        addText(li, "p", item.isDeprecated ? "Deprecated" : "Not deprecated");
+        if (item.scope) addText(li, "p", `Registration scope: ${item.scope}`);
+        if (item.lifecycleStatus) addText(li, "p", `Lifecycle: ${item.lifecycleStatus}`);
+        const href = safeLookupHref(item.href);
+        if (href) {
+          const link = addText(li, "a", item.source === "local-custom" ? "View licence JSON" : "View licence");
+          link.href = href;
+        } else {
+          addText(li, "p", "Licence lookup link unavailable.");
+        }
+        results.appendChild(li);
+      }
+
+      function pageUrl(params, offset, limit) {
+        const url = new URL(window.location.href);
+        url.search = "";
+        url.searchParams.set("q", params.get("q"));
+        url.searchParams.set("limit", String(limit));
+        if (offset > 0) url.searchParams.set("offset", String(offset));
+        return url.pathname + url.search;
+      }
+
+      async function load() {
+        if (controller) controller.abort();
+        controller = new AbortController();
+        const currentController = controller;
+        const params = new URLSearchParams(window.location.search);
+        results.replaceChildren();
+        sourceNotice.hidden = true;
+        pagination.hidden = true;
+        previous.hidden = true;
+        next.hidden = true;
+        query.value = params.get("q") || "";
+        if (!params.has("q")) {
+          status.textContent = "Enter a search term to find licences.";
+          return;
+        }
+        status.textContent = "Searching licences...";
+        const apiParams = new URLSearchParams();
+        for (const key of ["q", "limit", "offset"]) {
+          if (params.has(key)) apiParams.set(key, params.get(key));
+        }
+        try {
+          const response = await fetch(`/api/v1/search/licenses?${apiParams}`, {signal: currentController.signal});
+          if (currentController !== controller) return;
+          if (response.status === 422) {
+            status.textContent = "Invalid search input. Check the query length and page parameters.";
+            return;
+          }
+          if (!response.ok) throw new Error("Search request failed");
+          const data = await response.json();
+          if (currentController !== controller) return;
+          if (data.sources.localCustom === "disabled") {
+            sourceNotice.textContent = "Local custom licence search is disabled; results cover SPDX only.";
+            sourceNotice.hidden = false;
+          }
+          for (const item of data.results) renderResult(item);
+          status.textContent = data.total === 0
+            ? "No matching licences found."
+            : `${data.total} matching licence${data.total === 1 ? "" : "s"} found.`;
+          const previousOffset = Math.max(0, data.offset - data.limit);
+          const nextOffset = data.offset + data.limit;
+          if (data.offset > 0) {
+            previous.href = pageUrl(params, previousOffset, data.limit);
+            previous.hidden = false;
+          }
+          if (nextOffset < data.total && nextOffset <= maxOffset) {
+            next.href = pageUrl(params, nextOffset, data.limit);
+            next.hidden = false;
+          }
+          pagination.hidden = previous.hidden && next.hidden;
+        } catch (error) {
+          if (error.name === "AbortError" || currentController !== controller) return;
+          status.textContent = "Licence search is temporarily unavailable. Please try again.";
+        }
+      }
+
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        const params = new URLSearchParams();
+        params.set("q", query.value);
+        const limit = new URLSearchParams(window.location.search).get("limit");
+        if (limit !== null) params.set("limit", limit);
+        history.pushState(null, "", `${window.location.pathname}?${params}`);
+        load();
+      });
+      pagination.addEventListener("click", event => {
+        const link = event.target.closest("a");
+        if (!link || link.hidden || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        history.pushState(null, "", link.getAttribute("href"));
+        load();
+      });
+      window.addEventListener("popstate", load);
+      load();
+    })();
+  </script>
+</body>
+</html>

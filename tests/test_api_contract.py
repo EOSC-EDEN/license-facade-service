@@ -146,6 +146,10 @@ def test_openapi_problem_media_types_and_public_response_types(app_client):
     openapi, _ = _openapi_operations(client)
 
     assert "application/problem+json" in openapi["paths"]["/api/v1/licenses/{id}"]["get"]["responses"]["406"]["content"]
+    spdx_html = openapi["paths"]["/api/v1/spdx/licenses/{id}/html"]["get"]["responses"]
+    assert "text/html" in spdx_html["200"]["content"]
+    assert "application/problem+json" in spdx_html["404"]["content"]
+    assert "application/problem+json" in spdx_html["503"]["content"]
     assert "application/problem+json" in openapi["paths"]["/api/v1/licenses"]["post"]["responses"]["409"]["content"]
     assert "application/problem+json" in openapi["paths"]["/api/v1/licenses/resolution"]["get"]["responses"]["404"]["content"]
     assert "application/problem+json" in openapi["paths"]["/api/v1/licenses/provenance"]["get"]["responses"]["409"]["content"]

@@ -25,6 +25,8 @@ from src.license_facade_service.services.auth import (
 )
 from src.license_facade_service.services.licenses import (
     LicenseNotFoundError,
+    LicenseSearchUnavailableError,
+    LicenseSnapshotUnavailableError,
     LicenseService,
     ResolvedLicenseSource,
     REPRESENTATION_HTML,
@@ -38,7 +40,7 @@ from src.license_facade_service.services.licenses import (
     negotiate_representation,
     LicenseSnapshotStatus,
 )
-from src.license_facade_service.services.contract import LicenseDetail, LicenseInventoryItem
+from src.license_facade_service.services.contract import LicenceSearchResponse, LicenseDetail, LicenseInventoryItem
 from src.license_facade_service.services.contract import LicenseInventoryResponse
 from src.license_facade_service.services.problem import ProblemDetails
 from src.license_facade_service.services.problem import problem_response
@@ -422,6 +424,58 @@ def _resolution_problem(request: Request, error: ResolutionError):
         instance=str(request.url),
         extra=extra,
     )
+
+
+@router.get(
+    "/search/licenses",
+    response_model=LicenceSearchResponse,
+    response_model_exclude_none=True,
+    responses={
+        503: _problem_response_doc(
+            "The cached SPDX snapshot or configured local custom-licence database is unavailable.",
+            {
+                "type": "https://eosc-eden.eu/problems/licence-search-unavailable",
+                "title": "Licence Search Unavailable",
+                "status": 503,
+                "detail": "A required cached licence source is unavailable.",
+                "instance": "https://license.example.org/api/v1/search/licenses?q=MIT",
+            },
+        )
+    },
+    tags=["Licences"],
+    summary="Search cached SPDX and local custom licences",
+    description=(
+        "Searches the active cached SPDX snapshot and configured, locally registered custom licences. "
+        "Search is cache-only and does not query federation peers or fetch SPDX data.\n\n"
+        "Matches are case-insensitive after Unicode and whitespace normalization. Results are ranked "
+        "from exact identifiers through aliases and names to substring matches.\n\n"
+        "A blank query returns an empty result page; unavailable required sources return a sanitized 503."
+    ),
+    operation_id="searchLicences",
+    response_description="A ranked, paginated set of matching licence records.",
+)
+def search_licenses(
+    request: Request,
+    q: str = Query(..., max_length=200, description="Text to match against identifiers, names, and approved aliases."),
+    limit: int = Query(20, ge=1, le=50),
+    offset: int = Query(0, ge=0, le=10_000),
+    service: LicenseService = Depends(get_license_service),
+):
+    try:
+        return service.search_licenses(q, limit=limit, offset=offset)
+    except LicenseSearchUnavailableError as exc:
+        detail = (
+            "The cached SPDX licence snapshot is unavailable."
+            if exc.source == "spdx"
+            else "The local custom-licence database is unavailable."
+        )
+        return problem_response(
+            status=503,
+            title="Licence Search Unavailable",
+            detail=detail,
+            instance=str(request.url),
+            type_uri="https://eosc-eden.eu/problems/licence-search-unavailable",
+        )
 
 
 @router.get(
@@ -965,6 +1019,51 @@ async def create_complete_spdx3(
         return _problem_spdx3_generation_failed(request)
     except (Spdx3DocumentGenerationError, RuntimeError):
         return _problem_spdx3_generation_unavailable(request)
+
+
+@router.get(
+    "/spdx/licenses/{id}/html",
+    response_class=HTMLResponse,
+    tags=["Licence representations"],
+    summary="Get the HTML landing page for an SPDX licence",
+    description=(
+        "Returns the HTML landing page for an exact SPDX licence ID in the active snapshot.\n\n"
+        "This cache-only lookup bypasses custom licences, aliases, and federation resolution."
+    ),
+    operation_id="getSpdxLicenceHtmlRepresentation",
+    response_description="HTML landing page for the selected SPDX licence.",
+    responses={
+        404: _problem_response_doc("No SPDX licence matched the supplied ID.", PROBLEM_EXAMPLES["not_found"]),
+        503: _problem_response_doc(
+            "The active SPDX snapshot or licence details are unavailable.",
+            {
+                "type": "https://eosc-eden.eu/problems/spdx-snapshot-unavailable",
+                "title": "SPDX Snapshot Unavailable",
+                "status": 503,
+                "detail": "The cached SPDX licence snapshot is unavailable.",
+            },
+        ),
+    },
+)
+def get_spdx_license_html(
+    request: Request,
+    id: str = ApiPath(..., description="Exact, case-sensitive SPDX licence ID.", examples=["MIT"]),
+    service: LicenseService = Depends(get_license_service),
+):
+    try:
+        resolved = service.resolve_spdx_snapshot(id)
+    except LicenseNotFoundError:
+        return _problem_404(id, request)
+    except LicenseSnapshotUnavailableError:
+        return problem_response(
+            status=503,
+            title="SPDX Snapshot Unavailable",
+            detail="The cached SPDX licence snapshot is unavailable.",
+            instance=str(request.url),
+            type_uri="https://eosc-eden.eu/problems/spdx-snapshot-unavailable",
+        )
+    body, media_type = service.render_representation(resolved, REPRESENTATION_HTML)
+    return Response(content=body, media_type=media_type, headers=_response_headers(request.url.path, include_vary=False))
 
 
 @router.get(
