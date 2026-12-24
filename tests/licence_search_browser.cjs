@@ -39,7 +39,10 @@ async function main() {
   }
   async function evaluate(expression) {
     const result = await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
+    if (result.exceptionDetails) {
+      const details = result.exceptionDetails;
+      throw new Error(`Evaluation failed: ${expression}\n${details.exception?.description || details.text}`);
+    }
     return result.result.value;
   }
   async function waitFor(expression) {
@@ -103,7 +106,7 @@ async function main() {
   await navigate("/license-search?q=Search", `document.querySelector("#results li a")`);
   assert.equal(await evaluate(`document.querySelector("#results li a").textContent`), "View licence JSON");
   await evaluate(`document.querySelector("#results li a").click()`);
-  await waitFor(`document.contentType === "application/json"`);
+  await waitFor(`document.contentType === "application/json" && document.readyState === "complete" && document.body !== null`);
   assert.equal(await evaluate(`JSON.parse(document.body.textContent).canonicalId`), "https://example.test/custom/Local-1.0");
   await navigate("/license-search?q=not-found", `document.querySelector("#status")?.textContent.includes("No matching")`);
   await navigate("/license-search?q=MIT&limit=0", `document.querySelector("#status")?.textContent.includes("Invalid search")`);

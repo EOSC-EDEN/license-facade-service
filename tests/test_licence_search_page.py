@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -65,9 +66,24 @@ def test_search_page_in_browser(browser_postgres_client, tmp_path):
         json.dumps({"licenseId": "Apache-2.0", "name": "Apache License 2.0", "licenseText": "Apache terms"}),
         encoding="utf-8",
     )
+    delayed_response = threading.Event()
+
+    async def app_with_delayed_json(scope, receive, send):
+        async def delayed_send(message):
+            if (
+                scope["type"] == "http"
+                and scope["path"] == "/api/v1/licenses/https://example.test/custom/Local-1.0"
+                and message["type"] == "http.response.body"
+            ):
+                delayed_response.set()
+                await asyncio.sleep(0.5)
+            await send(message)
+
+        await client.app(scope, receive, delayed_send)
+
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        server = uvicorn.Server(uvicorn.Config(client.app, log_level="error", lifespan="off"))
+        server = uvicorn.Server(uvicorn.Config(app_with_delayed_json, log_level="error", lifespan="off"))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         thread.start()
         try:
@@ -85,6 +101,7 @@ def test_search_page_in_browser(browser_postgres_client, tmp_path):
                 check=False,
             )
             assert completed.returncode == 0, completed.stdout + completed.stderr
+            assert delayed_response.is_set(), "browser did not request the delayed custom licence"
         finally:
             server.should_exit = True
             thread.join(timeout=15)
