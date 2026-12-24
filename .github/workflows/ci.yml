@@ -19,12 +19,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install locked project dependencies
         run: uv sync --locked
+      - name: Check search browser test prerequisites
+        run: |
+          docker info > /dev/null
+          google-chrome --version
+          node --version
+          node -e 'if (typeof fetch !== "function" || typeof WebSocket !== "function") process.exit(1)'
+      - name: Run licence search and browser page tests
+        run: |
+          uv run pytest -q \
+            tests/test_licence_search.py \
+            tests/test_licence_search_page.py
       - name: Verify outbox constraint tests are present and pass
         run: |
           uv run pytest -q --junitxml=/tmp/outbox-constraint-tests.xml \

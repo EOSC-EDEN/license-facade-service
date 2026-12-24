@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import pytest
 import uvicorn
@@ -48,7 +50,8 @@ def browser_postgres_client(search_postgres_url, request):
     return request.getfixturevalue("postgres_search_client")
 
 
-def test_search_page_in_browser(browser_postgres_client, tmp_path):
+@pytest.mark.parametrize("remove_next", [False, True], ids=["normal", "missing-next"])
+def test_search_page_in_browser(browser_postgres_client, tmp_path, remove_next):
     node = shutil.which("node")
     chrome = _browser_executable()
     if not node or not chrome:
@@ -65,9 +68,45 @@ def test_search_page_in_browser(browser_postgres_client, tmp_path):
         json.dumps({"licenseId": "Apache-2.0", "name": "Apache License 2.0", "licenseText": "Apache terms"}),
         encoding="utf-8",
     )
+    delayed_response = threading.Event()
+
+    async def app_with_delayed_json(scope, receive, send):
+        query = parse_qs(scope.get("query_string", b"").decode("ascii"))
+        remove_pagination = remove_next and scope.get("path") == "/license-search" and query.get("q") == ["pages"]
+
+        async def delayed_send(message):
+            if (
+                scope["type"] == "http"
+                and scope["path"] == "/api/v1/licenses/https://example.test/custom/Local-1.0"
+                and message["type"] == "http.response.body"
+            ):
+                delayed_response.set()
+                await asyncio.sleep(0.5)
+            if remove_pagination and message["type"] == "http.response.start":
+                message = {**message, "headers": [(key, value) for key, value in message["headers"] if key.lower() != b"content-length"]}
+            if remove_pagination and message["type"] == "http.response.body":
+                message = {
+                    **message,
+                    "body": message.get("body", b"").replace(
+                        b"</body>",
+                        b"""<script>
+                          const observer = new MutationObserver(() => {
+                            if (document.querySelector("#status")?.textContent === "10050 matching licences found.") {
+                              document.querySelector("#next")?.remove();
+                              observer.disconnect();
+                            }
+                          });
+                          observer.observe(document.querySelector("#status"), {childList: true, subtree: true});
+                        </script></body>""",
+                    ),
+                }
+            await send(message)
+
+        await client.app(scope, receive, delayed_send)
+
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        server = uvicorn.Server(uvicorn.Config(client.app, log_level="error", lifespan="off"))
+        server = uvicorn.Server(uvicorn.Config(app_with_delayed_json, log_level="error", lifespan="off"))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         thread.start()
         try:
@@ -84,7 +123,14 @@ def test_search_page_in_browser(browser_postgres_client, tmp_path):
                 timeout=90,
                 check=False,
             )
-            assert completed.returncode == 0, completed.stdout + completed.stderr
+            if remove_next:
+                assert completed.returncode != 0, "missing Next control must fail browser verification"
+                assert "Timed out waiting for" in completed.stderr
+                assert "10050 matching licences found." in completed.stderr
+                assert '"next":null' in completed.stderr
+            else:
+                assert completed.returncode == 0, completed.stdout + completed.stderr
+            assert delayed_response.is_set(), "browser did not request the delayed custom licence"
         finally:
             server.should_exit = True
             thread.join(timeout=15)
