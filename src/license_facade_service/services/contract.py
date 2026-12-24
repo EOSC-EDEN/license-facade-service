@@ -67,6 +67,30 @@ class CrossReference(BaseModel):
         return self
 
 
+class LicenceSearchResult(BaseModel):
+    name: str
+    identifier: str
+    source: Literal["spdx", "local-custom"]
+    is_deprecated: bool = Field(alias="isDeprecated")
+    href: str
+    scope: Literal["local", "federated", "spdx-submission"] | None = None
+    lifecycle_status: Literal["registered", "deprecated"] | None = Field(default=None, alias="lifecycleStatus")
+
+
+class LicenceSearchSources(BaseModel):
+    spdx: Literal["available", "not_queried"]
+    local_custom: Literal["available", "disabled", "not_queried"] = Field(alias="localCustom")
+
+
+class LicenceSearchResponse(BaseModel):
+    query: str
+    limit: int
+    offset: int
+    total: int
+    sources: LicenceSearchSources
+    results: list[LicenceSearchResult]
+
+
 class RepresentationDescriptor(BaseModel):
     model_config = ConfigDict(extra="allow")
 

@@ -3,21 +3,24 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import tempfile
 import time
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
 from typing import Any
-from enum import Enum
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 from uuid import UUID, NAMESPACE_DNS, uuid5
 
 import httpx
 from pydantic import BaseModel, Field
 from rdflib import Graph, URIRef
 from sqlalchemy import or_, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.license_facade_service.db.models.custom_licence import CustomLicence, CustomLicenceAlias, normalize_alias
 from src.license_facade_service.db.session import Database
@@ -28,6 +31,9 @@ from src.license_facade_service.services.contract import (
     ConformanceStatus,
     CrossReference,
     EncodingRepresentation,
+    LicenceSearchResponse,
+    LicenceSearchResult,
+    LicenceSearchSources,
     LicenseDetail,
     LicenseInventoryItem,
     LegalRepresentation,
@@ -148,6 +154,16 @@ class ResolvedLicenseSource(str, Enum):
     FEDERATED_CUSTOM = "federated-custom"
 
 
+class LicenseSearchUnavailableError(RuntimeError):
+    def __init__(self, source: str) -> None:
+        super().__init__(source)
+        self.source = source
+
+
+class LicenseSnapshotUnavailableError(RuntimeError):
+    """The active SPDX snapshot cannot serve a licence."""
+
+
 class LicenseSnapshotStatus(BaseModel):
     cached: bool
     version: str | None = None
@@ -235,6 +251,33 @@ class SPDXClient:
                 await asyncio.sleep(self.backoff_seconds * (2 ** (attempt - 1)))
 
 
+def _licence_match_rank(query: str, identifiers: list[str], aliases: list[str], name: str) -> int | None:
+    identifier_keys = [_normalize_search_text(value) for value in identifiers]
+    alias_keys = [_normalize_search_text(value) for value in aliases]
+    name_key = _normalize_search_text(name)
+
+    ranks: list[int] = []
+    if query in identifier_keys:
+        ranks.append(0)
+    if query in alias_keys:
+        ranks.append(1)
+    if any(value.startswith(query) for value in identifier_keys):
+        ranks.append(2)
+    if any(value.startswith(query) for value in alias_keys):
+        ranks.append(3)
+    if name_key.startswith(query):
+        ranks.append(4)
+    if any(query in value for value in (*identifier_keys, *alias_keys)):
+        ranks.append(5)
+    if query in name_key:
+        ranks.append(6)
+    return min(ranks) if ranks else None
+
+
+def _normalize_search_text(value: str) -> str:
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value).strip()).casefold()
+
+
 class SnapshotCache:
     def __init__(self, base_dir: Path) -> None:
         self.cache_root = base_dir / "resources" / "data" / "licenses"
@@ -249,8 +292,9 @@ class SnapshotCache:
 
     def _active_snapshot_dir(self) -> Path | None:
         state = _safe_json_load(self.current_file)
-        if state and state.get("snapshot"):
-            directory = self.snapshots_dir / state["snapshot"]
+        snapshot = state.get("snapshot") if isinstance(state, dict) else None
+        if isinstance(snapshot, str) and snapshot:
+            directory = self.snapshots_dir / snapshot
             if directory.is_dir():
                 return directory
         return None
@@ -284,6 +328,12 @@ class SnapshotCache:
         if snapshot_dir:
             return _safe_json_load(snapshot_dir / "licenses_list.json")
         return _safe_json_load(self.legacy_list_file)
+
+    def load_active_licenses_list(self) -> dict[str, Any] | None:
+        snapshot_dir = self._active_snapshot_dir()
+        if snapshot_dir is None:
+            return None
+        return _safe_json_load(snapshot_dir / "licenses_list.json")
 
     def load_license_details(self, license_id: str) -> dict[str, Any] | None:
         snapshot_dir = self._active_snapshot_dir()
@@ -385,6 +435,147 @@ class LicenseService:
 
     def cache_status(self) -> LicenseSnapshotStatus:
         return self.cache.get_status()
+
+    def resolve_spdx_snapshot(self, identifier: str) -> ResolvedLicense:
+        snapshot_dir = self.cache._active_snapshot_dir()
+        if snapshot_dir is None:
+            raise LicenseSnapshotUnavailableError
+        payload = _safe_json_load(snapshot_dir / "licenses_list.json")
+        if not isinstance(payload, dict) or not isinstance(payload.get("licenses"), list):
+            raise LicenseSnapshotUnavailableError
+        records = payload["licenses"]
+        if any(not isinstance(record, dict) or not isinstance(record.get("licenseId"), str) for record in records):
+            raise LicenseSnapshotUnavailableError
+        record = next((record for record in records if record["licenseId"] == identifier), None)
+        if record is None or identifier in {".", ".."} or any(char in identifier for char in ("/", "\\", "\0")):
+            raise LicenseNotFoundError
+        details = _safe_json_load(snapshot_dir / f"{identifier}.json")
+        if not isinstance(details, dict) or details.get("licenseId") != identifier:
+            raise LicenseSnapshotUnavailableError
+        return ResolvedLicense(
+            license_id=identifier,
+            identifier=identifier,
+            record=record,
+            details=details,
+            uri=record.get("uri") or generate_license_uri(identifier),
+            source=ResolvedLicenseSource.SPDX_LISTED,
+        )
+
+    def search_licenses(self, query: str, limit: int = 20, offset: int = 0) -> LicenceSearchResponse:
+        normalized_query = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", query).strip())
+        search_key = normalized_query.casefold()
+        if not search_key:
+            local_status = "not_queried" if self._custom_database_url else "disabled"
+            return LicenceSearchResponse(
+                query="",
+                limit=limit,
+                offset=offset,
+                total=0,
+                sources=LicenceSearchSources(spdx="not_queried", localCustom=local_status),
+                results=[],
+            )
+
+        payload = self.cache.load_active_licenses_list()
+        if not isinstance(payload, dict) or not isinstance(payload.get("licenses"), list):
+            raise LicenseSearchUnavailableError("spdx") from None
+        spdx_records = payload["licenses"]
+        if any(
+            not isinstance(record, dict)
+            or not isinstance(record.get("licenseId"), str)
+            or not isinstance(record.get("name"), str)
+            for record in spdx_records
+        ):
+            raise LicenseSearchUnavailableError("spdx") from None
+
+        candidates: list[tuple[int, str, str, str, LicenceSearchResult]] = []
+        for record in spdx_records:
+            identifier = record["licenseId"]
+            name = record["name"]
+            aliases = record.get("aliases", [])
+            if not isinstance(aliases, list):
+                aliases = []
+            match_rank = _licence_match_rank(
+                search_key,
+                [identifier],
+                [alias for alias in aliases if isinstance(alias, str)],
+                name,
+            )
+            if match_rank is None:
+                continue
+            result = LicenceSearchResult(
+                name=name,
+                identifier=identifier,
+                source="spdx",
+                isDeprecated=bool(record.get("isDeprecatedLicenseId", False)),
+                href=f"/api/v1/spdx/licenses/{quote(identifier, safe='')}/html",
+            )
+            candidates.append((match_rank, identifier.casefold(), "spdx", name.casefold(), result))
+
+        try:
+            database = self.custom_db
+            if database is None:
+                custom_status = "disabled"
+            else:
+                custom_status = "available"
+                statement = (
+                    select(CustomLicence, CustomLicenceAlias.alias)
+                    .outerjoin(CustomLicenceAlias, CustomLicenceAlias.custom_licence_id == CustomLicence.id)
+                    .where(
+                        CustomLicence.lifecycle_status.in_(("registered", "deprecated")),
+                        CustomLicence.public_scope.in_(("local", "federated", "spdx-submission")),
+                    )
+                    .order_by(CustomLicence.canonical_id, CustomLicenceAlias.normalized_alias)
+                )
+                with database.transaction() as session:
+                    rows = session.execute(statement).all()
+        except (SQLAlchemyError, ValueError):
+            raise LicenseSearchUnavailableError("localCustom") from None
+
+        if database is not None:
+            grouped: dict[uuid.UUID, tuple[CustomLicence, list[str]]] = {}
+            for licence, alias in rows:
+                if licence.id not in grouped:
+                    grouped[licence.id] = (licence, [])
+                if isinstance(alias, str):
+                    grouped[licence.id][1].append(alias)
+            for licence, aliases in grouped.values():
+                match_rank = _licence_match_rank(
+                    search_key,
+                    [licence.requested_license_id, licence.canonical_id],
+                    aliases,
+                    licence.name,
+                )
+                if match_rank is None:
+                    continue
+                result = LicenceSearchResult(
+                    name=licence.name,
+                    identifier=licence.canonical_id,
+                    source="local-custom",
+                    isDeprecated=licence.lifecycle_status == "deprecated",
+                    href=f"/api/v1/licenses/{quote(licence.canonical_id, safe='')}",
+                    scope=licence.public_scope,
+                    lifecycleStatus=licence.lifecycle_status,
+                )
+                candidates.append(
+                    (
+                        match_rank,
+                        licence.canonical_id.casefold(),
+                        "local-custom",
+                        licence.name.casefold(),
+                        result,
+                    )
+                )
+
+        candidates.sort(key=lambda item: item[:4])
+        selected = candidates[offset : offset + limit]
+        return LicenceSearchResponse(
+            query=normalized_query,
+            limit=limit,
+            offset=offset,
+            total=len(candidates),
+            sources=LicenceSearchSources(spdx="available", localCustom=custom_status),
+            results=[item[4] for item in selected],
+        )
 
     def health_can_resolve(self) -> bool:
         licenses_list = self.cache.load_licenses_list()
@@ -1069,6 +1260,7 @@ class LicenseService:
             f"<h1>{safe_escape_text(metadata.get('name'))}</h1>"
             f"<p><strong>License ID:</strong> {safe_escape_text(metadata.get('licenseId'))}</p>"
             f"<p><strong>URI:</strong> {safe_escape_text(metadata.get('uri'))}</p>"
+            "<p><a href='/license-search'>Search licences</a></p>"
             "<ul>"
             + "".join(
                 f"<li><a href=\"{safe_href(rep.get('href') or '')}\">{safe_escape_text(name)}</a></li>"

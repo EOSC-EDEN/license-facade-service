@@ -4,10 +4,12 @@ import os
 import secrets
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.middleware.cors import CORSMiddleware
 
@@ -229,12 +231,17 @@ def create_app() -> FastAPI:
         operation_id="getServiceMetadata",
         response_description="Service metadata from project configuration.",
     )
-    async def service_metadata():
+    async def service_metadata(response: Response):
+        response.headers["Link"] = '</license-search>; rel="search"; type="text/html"'
         return {
             "title": details["title"],
             "version": details["version"],
             "description": details["description"],
         }
+
+    @app.get("/license-search", response_class=HTMLResponse, include_in_schema=False)
+    def licence_search_page():
+        return (Path(__file__).parent / "ui" / "licence_search.html").read_text(encoding="utf-8")
 
     settings = _runtime_federation_settings(FederationSettings.from_env())
     if settings.enabled:
